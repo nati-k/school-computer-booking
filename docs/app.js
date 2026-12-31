@@ -49,7 +49,7 @@ let colors = {};
 const favourite = name => [...name].reduce((n, c) => Math.imul(n ^ c.codePointAt(), 16777619) >>> 0, 2166136261) % COLORS.length;
 const color = name => COLORS[colors[name] ?? favourite(name)];
 function mixColors() {
-  const names = [...new Set([...Object.values(week).flat().map(b => b.name), ...Object.values(upcoming).flat().map(b => b.name),
+  const names = [...new Set([user.name, ...Object.values(week).flat().map(b => b.name), ...Object.values(upcoming).flat().map(b => b.name),
     ...computers.filter(c => stateOf(c) === 'away').map(c => c.location)])];
   for (const name of names) {
     if (name in colors) continue;
@@ -65,7 +65,7 @@ const FB = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-';
 let fb, auth, db, user = null;
 let computers = [], computersReady = false, week = {}, upcoming = {};  // lesson id -> bookings
 let weekStart, shownDay, slide = '', seen = null, weekReady = false, stops = [], stopWeek;
-let picked = new Set(), part = false, numbers = new Set(), note = '', trayError = '', saving = false;
+let picked = new Set(), amount = Infinity, sliding = false, note = '', trayError = '', saving = false;
 
 async function connect() {
   const [app, a, f] = await Promise.all([import(FB + 'app.js'), import(FB + 'auth.js'), import(FB + 'firestore.js')]);
@@ -133,39 +133,42 @@ function change(lesson, key, booking) {
 }
 const newKey = () => fb.doc(fb.collection(db, 'lessons')).id;
 
-/* ---------- now ---------- */
-function nowPart() {
+/* ---------- the question at the top ---------- */
+function nowText() {
   const t = clock(), day = today(), list = slot => upcoming[idOf(day, slot)] || [];
   const on = SLOTS.findIndex(([a, b]) => t >= minutes(a) && t < minutes(b));
-  const next = SLOTS.findIndex(([a]) => minutes(a) > t);
-  const tag = name => h('span', { className: 'tag hand', style: `background:${color(name)}` }, name);
-  let title, sub, slot = -1;
-  if (weekday(day) === 6) { title = 'שבת שלום'; sub = 'אפשר כבר לתפוס את העגלה לשבוע הבא'; }
-  else if (on < 0 && next < 0) { title = 'להיום סיימנו'; sub = 'אפשר כבר לתפוס את העגלה לימים הבאים'; }
-  else {
-    slot = on >= 0 ? on : next;
-    const holder = hasCart(list(slot)), used = list(slot).reduce((n, b) => n + b.ids.length, 0);
-    const later = SLOTS.findIndex((_, i) => i > slot && hasCart(list(i)));
-    if (holder) {
-      title = on >= 0 ? ['העגלה עכשיו אצל ', tag(holder.name)] : ['הבא בתור: ', tag(holder.name)];
-      const end = SLOTS.findIndex((_, i) => i >= slot && hasCart(list(i + 1))?.uid !== holder.uid);
-      const then = hasCart(list(end + 1));
-      sub = (on >= 0 ? `עד ${SLOTS[end][1]}` : `מ-${SLOTS[slot][0]} עד ${SLOTS[end][1]}`) + (then ? `, ואז אצל ${then.name}` : '');
-    } else {
-      title = used ? `יש עוד מחשבים פנויים ${on >= 0 ? 'עכשיו' : 'בשיעור הבא'}` : on >= 0 ? 'העגלה פנויה עכשיו' : `העגלה פנויה ב-${SLOTS[slot][0]}`;
-      sub = used ? `${count(used)} כבר בשימוש` : later >= 0 ? `עד ${SLOTS[later][0]}, ואז אצל ${hasCart(list(later)).name}` : 'עד סוף היום';
-    }
-    if (holder) slot = -1;
+  if (on < 0 || weekday(day) === 6) return null;
+  const holder = hasCart(list(on)), used = list(on).reduce((n, b) => n + b.ids.length, 0);
+  if (holder) {
+    const end = SLOTS.findIndex((_, i) => i >= on && hasCart(list(i + 1))?.uid !== holder.uid);
+    return ['עכשיו היא אצל ', h('span', { className: 'tag hand', style: `background:${color(holder.name)}` }, holder.name), ` עד ${SLOTS[end][1]}`];
   }
-  return h('section', { className: 'now' }, h('h1', {}, title), h('p', {}, sub),
-    slot >= 0 && !picked.size && h('button', { className: 'btn go', onclick: () => {
-      if (weekStart !== sunday(day)) showWeek(sunday(day));
-      shownDay = day; pick(idOf(day, slot)); } }, on >= 0 ? 'לקחת אותה' : 'לתפוס אותה'));
+  return used ? `עכשיו ${count(used)} בשימוש, והשאר בעגלה` : 'עכשיו היא פנויה';
+}
+// The nearest completely free lessons, at most two from each day.
+function nearest() {
+  const found = [];
+  for (let n = 0; n < 21 && found.length < 4; n++) {
+    const date = addDays(today(), n);
+    if (weekday(date) === 6) continue;
+    found.push(...SLOTS.map((_, slot) => ({ date, slot, id: idOf(date, slot) })).filter(l => !isPast(date, l.slot) && !upcoming[l.id]?.length).slice(0, 2));
+  }
+  return found.slice(0, 4);
+}
+function nowPart() {
+  const now = nowText(), day = today(), t = clock();
+  const when = l => l.date === day && t >= minutes(SLOTS[l.slot][0]) ? 'ממש עכשיו' : dayText(l.date);
+  return h('section', { className: 'now' }, h('h1', {}, `${user.name.split(' ')[0]}, מתי צריך את העגלה?`), now && h('p', {}, now),
+    h('div', { className: 'tickets' }, nearest().map(l => h('button', { className: 'ticket', 'aria-pressed': String(picked.has(l.id)), 'data-focus': 't' + l.id, onclick: () => {
+      shownDay = l.date;
+      if (sunday(l.date) !== weekStart) showWeek(sunday(l.date), 'fromnext');
+      pick(l.id);
+    } }, h('span', {}, when(l)), h('b', {}, `שיעור ${l.slot + 1}`), h('span', {}, h('bdi', { dir: 'ltr' }, SLOTS[l.slot].join('-')))))));
 }
 function mineLine() {
   const mine = Object.values(upcoming).flat().filter(b => b.mine && !isPast(b.date, b.slot)).sort((a, b) => a.lesson < b.lesson ? -1 : 1);
   if (!mine.length) return null;
-  return h('div', { className: 'mine-line' }, h('span', {}, 'העגלה אצלך:'), mine.slice(0, 5).map(b =>
+  return h('div', { className: 'mine-line' }, h('span', {}, 'כבר שלך:'), mine.slice(0, 5).map(b =>
     h('button', { className: 'chip', onclick: () => { shownDay = b.date; if (sunday(b.date) !== weekStart) showWeek(sunday(b.date)); bookingDialog(b); } },
       `${dayText(b.date)}, שיעור ${b.slot + 1}`)), mine.length > 5 && h('span', {}, `ועוד ${mine.length - 5}`));
 }
@@ -184,9 +187,9 @@ function weekPart() {
     return h('div', { className: 'cell' + cls(date) + (past ? ' past' : '') + (AFTER_BREAK.includes(slot) ? ' break' : ''), 'data-day': date },
       list.map(b => h('button', { className: 'card hand' + (b.mine ? ' mine' : '') + (!first && !seen.has(b.key) ? ' new' : ''), style: `--c:${color(b.name)}`,
         'data-focus': b.key, onclick: () => bookingDialog(b) }, b.name, b.ids[0] !== CART && h('small', {}, count(b.ids.length)), b.notes && h('small', {}, b.notes))),
-      !past && !cart && (!list.length || left > 0) && h('button', { className: 'free' + (list.length ? ' some' : ''), 'aria-pressed': String(picked.has(id)), 'data-focus': id,
+      !past && !cart && (!list.length || left > 0) && h('button', { className: 'free' + (list.length ? ' some' : ''), style: `--c:${color(user.name)}`, 'aria-pressed': String(picked.has(id)), 'data-focus': id,
         'aria-label': `יום ${DAYS[weekday(date)]} ${short(date)}, שיעור ${slot + 1}, ${list.length ? `נשארו ${left}` : 'פנוי'}`,
-        onclick: () => pick(id) }, picked.has(id) ? 'שלי' : list.length ? `נשארו ${left}` : 'פנוי'));
+        onclick: () => pick(id) }, picked.has(id) ? h('span', { className: 'hand' }, user.name) : list.length ? `נשארו ${left}` : h('span', { className: 'plus', 'data-name': user.name }, '+')));
   };
   const full = d => SLOTS.filter((_, i) => (week[idOf(d, i)] || []).length).length / 6 * 100;
   const sheet = h('div', { className: 'sheet ' + slide }, h('div', { className: 'corner' }),
@@ -207,7 +210,7 @@ function weekPart() {
   });
   return h('section', {},
     h('div', { className: 'weekbar' }, h('h2', {}, relative || weekTitle(weekStart), relative && h('small', {}, weekTitle(weekStart))),
-      weekStart >= sunday(day) && h('span', { className: 'hint' }, 'לוחצים על משבצת ריקה וזה שלך'),
+      weekStart >= sunday(day) && h('span', { className: 'hint' }, 'או בוחרים כאן, אפשר כמה שיעורים יחד'),
       weekStart !== firstWeek() && h('button', { className: 'today-btn', onclick: () => showWeek(firstWeek(), weekStart > firstWeek() ? 'fromprev' : 'fromnext') }, 'חזרה להיום'),
       h('button', { className: 'arrow', 'aria-label': 'שבוע קודם', 'data-focus': 'prev', onclick: () => showWeek(addDays(weekStart, -7), 'fromprev') }, '→'),
       h('button', { className: 'arrow', 'aria-label': 'שבוע הבא', 'data-focus': 'next', onclick: () => showWeek(addDays(weekStart, 7), 'fromnext') }, '←')),
@@ -223,7 +226,7 @@ function pick(id) {
   if (!picked.size) resetTray();
   draw();
 }
-function resetTray() { picked.clear(); numbers.clear(); part = false; note = ''; trayError = ''; }
+function resetTray() { picked.clear(); amount = Infinity; sliding = false; note = ''; trayError = ''; }
 function pickedText() {
   const byDay = {};
   for (const id of [...picked].sort()) (byDay[id.slice(0, 10)] ||= []).push(+id.slice(-1) + 1);
@@ -233,36 +236,41 @@ function drawTray() {
   // Someone may have taken a picked lesson while this was open.
   for (const id of [...picked]) if (hasCart(at(id)) || isPast(id.slice(0, 10), +id.slice(-1))) { picked.delete(id); trayError = 'שיעור שבחרת נתפס הרגע, אז הורדנו אותו'; }
   if (!picked.size) { if (trayError) toast(trayError); resetTray(); $('tray').replaceChildren(); return; }
-  const taken = new Set([...picked].flatMap(id => at(id).flatMap(b => b.ids)));
-  const open = usable().map(c => c.number).filter(n => !taken.has(n));
-  for (const n of [...numbers]) if (!open.includes(n)) numbers.delete(n);
-  if (taken.size) part = true;
-  const ready = !part || numbers.size;
-  const existing = $('tray').firstChild;
-  const tray = h('div', { className: 'tray', role: 'region', 'aria-label': 'תפיסת העגלה', style: existing ? 'animation:none' : '' }, h('div', { className: 'tray-in' },
+  if (sliding) return;
+  const open = openNumbers(), shared = isShared(), total = Math.min(amount, open.length), all = () => !shared && amount >= open.length;
+  const words = () => saving ? 'רגע…' : all() ? 'לקחת את כל העגלה' : `לקחת ${count(Math.min(amount, open.length))}`;
+  const label = () => all() ? 'כל העגלה' : count(Math.min(amount, open.length));
+  const go = h('button', { className: 'btn go', disabled: saving || (shared && !open.length), 'data-focus': 'take', onclick: take }, words());
+  const big = h('output', { className: 'big' }, label());
+  const mini = h('div', { className: 'mini', 'aria-hidden': 'true' }, open.map((_, i) => h('i', { className: i < total ? 'in' : '' })));
+  const slider = h('input', { type: 'range', min: 1, max: open.length, value: total, 'aria-label': 'כמה מחשבים', 'data-focus': 'amount',
+    onpointerdown: () => { sliding = true; }, onpointerup: () => { sliding = false; }, onpointercancel: () => { sliding = false; },
+    oninput: e => {  // updates in place so dragging stays smooth
+      amount = +e.target.value === open.length ? Infinity : +e.target.value;
+      big.textContent = label(); go.textContent = words(); slider.setAttribute('aria-valuetext', label());
+      [...mini.children].forEach((el, i) => el.classList.toggle('in', i < e.target.value));
+    } });
+  $('tray').replaceChildren(h('div', { className: 'tray', role: 'region', 'aria-label': 'לקיחת מחשבים', style: $('tray').firstChild ? 'animation:none' : '' }, h('div', { className: 'tray-in' },
     h('div', { className: 'picked' }, picked.size === 1 ? 'שיעור אחד' : `${picked.size} שיעורים`, h('small', {}, pickedText())),
-    computers.length > 0 && h('div', { className: 'how' },
-      h('button', { 'aria-pressed': String(!part), disabled: taken.size > 0, 'data-focus': 'all', onclick: () => { part = false; draw(); } }, 'כל העגלה'),
-      h('button', { 'aria-pressed': String(part), 'data-focus': 'part', onclick: () => { part = true; draw(); } }, 'רק חלק מהמחשבים')),
-    h('input', { className: 'note', placeholder: 'כיתה או הערה, אם רוצים', 'aria-label': 'הערה', maxLength: 200, value: note, 'data-focus': 'note',
-      oninput: e => { note = e.target.value; }, onkeydown: e => { if (e.key === 'Enter' && ready) take(); } }),
-    h('button', { className: 'btn go', disabled: !ready || saving, 'data-focus': 'take', onclick: take },
-      saving ? 'רגע…' : part ? (numbers.size ? `לתפוס ${count(numbers.size)}` : 'כמה מחשבים?') : 'לתפוס את העגלה'),
-    h('button', { className: 'quiet', onclick: () => { resetTray(); draw(); } }, 'ביטול'),
-    part && h('div', { className: 'some-row' },
-      h('div', { className: 'quick' }, h('span', {}, 'כמה צריך?'), [5, 10, 15, 20].filter(n => n < open.length).map(n =>
-        h('button', { 'data-focus': 'q' + n, onclick: () => { numbers = new Set(open.slice(0, n)); draw(); } }, String(n))),
-      open.length > 0 && h('button', { onclick: () => { numbers = new Set(open); draw(); } }, `כל ה-${open.length}`)),
-      h('div', { className: 'nums' }, computers.filter(c => c.inCart).map(c => h('button', { 'aria-pressed': String(numbers.has(c.number)), 'aria-label': `מחשב ${c.number}`,
-        disabled: !open.includes(c.number), 'data-focus': 'n' + c.number,
-        onclick: () => { numbers.has(c.number) ? numbers.delete(c.number) : numbers.add(c.number); draw(); } }, c.number)))),
-    trayError && h('p', { className: 'problem', role: 'alert' }, trayError)));
-  $('tray').replaceChildren(tray);
+    open.length > 1 && h('div', { className: 'much' }, h('div', {}, big, mini), slider),
+    h('input', { className: 'note', placeholder: 'לאיזו כיתה? לא חובה', 'aria-label': 'הערה', maxLength: 200, value: note, 'data-focus': 'note',
+      oninput: e => { note = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') take(); } }),
+    go, h('button', { className: 'quiet', onclick: () => { resetTray(); draw(); } }, 'ביטול'),
+    shared && h('p', { className: 'share' }, `חלק מהמחשבים כבר נלקחו. נשארו ${open.length} לכל השיעורים שבחרת.`),
+    trayError && h('p', { className: 'problem', role: 'alert' }, trayError))));
+}
+const isShared = () => [...picked].some(id => at(id).length);
+function openNumbers() {
+  const taken = new Set([...picked].flatMap(id => at(id).flatMap(b => b.ids)));
+  return usable().map(c => c.number).filter(n => !taken.has(n));
 }
 async function take() {
   if (saving) return;
+  sliding = false;
+  const open = openNumbers(), whole = !isShared() && amount >= open.length;
+  if (!whole && !open.length) return;
   saving = true; trayError = ''; draw();
-  const booking = { uid: user.uid, name: user.name, notes: note.trim(), ids: part ? [...numbers] : [CART] };
+  const booking = { uid: user.uid, name: user.name, notes: note.trim(), ids: whole ? [CART] : open.slice(0, amount) };
   const ids = [...picked], done = [];
   const results = await Promise.allSettled(ids.map(id => { const key = newKey(); return change(id, key, booking).then(() => done.push([id, key])); }));
   saving = false;
@@ -271,10 +279,17 @@ async function take() {
     picked = new Set(failed);
     trayError = (done.length ? `${done.length} נשמרו, אבל לא הכול. ` : 'לא נשמר. ') + explain(results.find(r => r.status === 'rejected').reason);
   } else {
-    resetTray();
-    toast(done.length === 1 ? 'נרשם, זה שלך' : `נרשמו ${done.length} שיעורים`, 'ביטול', () => Promise.all(done.map(([id, key]) => change(id, key))));
+    const where = pickedText();
+    resetTray(); ride(whole ? 15 : booking.ids.length);
+    toast(`יש! ${where}`, 'ביטול', () => Promise.all(done.map(([id, key]) => change(id, key))));
   }
   draw();
+}
+// The loaded cart drives across the screen when a booking succeeds.
+function ride(load) {
+  const el = h('div', { className: 'ride', 'aria-hidden': 'true' }, h('div', { className: 'box' }, Array.from({ length: Math.min(load, 15) }, () => h('i'))), h('b'), h('b'));
+  el.addEventListener('animationend', e => { if (e.target === el) el.remove(); });
+  document.body.append(el); setTimeout(() => el.remove(), 3000);
 }
 
 /* ---------- where the computers are ---------- */
