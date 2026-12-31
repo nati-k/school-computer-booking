@@ -54,14 +54,10 @@ JSON
 fb --project "$PROJECT" deploy --only auth
 fb --project "$PROJECT" deploy --only firestore
 
-APP="$(fb --project "$PROJECT" apps:list WEB --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"][0]["appId"])')"
-fb --project "$PROJECT" apps:sdkconfig WEB "$APP" --json | python3 -c '
-import json, sys
-c = json.load(sys.stdin)["result"]["sdkConfig"]
-keep = {k: c[k] for k in ("apiKey", "authDomain", "projectId", "appId")}
-print("// Written by setup.sh. These values identify the project and are not secret:\n"
-      "// access is controlled by firestore.rules.\nexport default " + json.dumps(keep, indent=2))' > config.tmp
-mv config.tmp docs/config.js
+cat > docs/config.js <<JS
+// Written by setup.sh. Everything else about the project comes from Firebase Hosting.
+export default { projectId: '$PROJECT' };
+JS
 git add docs/config.js
 git diff --cached --quiet -- docs/config.js || git commit -qm "Connect the site to Firebase" -- docs/config.js
 git push -q origin main
