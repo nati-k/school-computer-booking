@@ -8,7 +8,10 @@ cd "$(dirname "$0")"
 ACCOUNT="${1:-}"
 [ -n "$ACCOUNT" ] || { sed -n 2,6p "$0"; exit 1; }
 PROJECT="${2:-}"
-[ -n "$PROJECT" ] || PROJECT="$(sed -n 's/^PROJECT=//p' .env 2>/dev/null || true)"
+# Reuse the recorded project, but only if it belongs to the same account.
+if [ -z "$PROJECT" ] && grep -qxF "ACCOUNT=$ACCOUNT" .env 2>/dev/null; then
+  PROJECT="$(sed -n 's/^PROJECT=//p' .env)"
+fi
 [ -n "$PROJECT" ] || PROJECT="school-computers-$(openssl rand -hex 3)"
 
 if ! firebase login:list | grep -qwF "$ACCOUNT"; then
@@ -19,15 +22,22 @@ fi
 fb() { firebase --account "$ACCOUNT" "$@"; }
 
 echo "Project: $PROJECT"
+RESUME=""; grep -qxF "PROJECT=$PROJECT" .env 2>/dev/null && RESUME=1
+printf 'PROJECT=%s\nACCOUNT=%s\n' "$PROJECT" "$ACCOUNT" > .env
 if ! fb projects:list --json | grep -qF "\"$PROJECT\""; then
+  # An earlier run may have created the cloud project but stopped before adding Firebase.
+  { [ -n "$RESUME" ] && fb projects:addfirebase "$PROJECT"; } ||
   fb projects:create "$PROJECT" --display-name "School computers" || {
+    cp firebase-debug.log setup-debug.log 2>/dev/null || true
     echo
-    echo "The project was not created. If this account is new to Firebase, open"
-    echo "https://console.firebase.google.com as $ACCOUNT, accept the terms, and run this again."
+    echo "Firebase could not be added. This usually means the account has not accepted the terms yet."
+    echo "  1. Open https://console.firebase.google.com/?forceCheckTos=true as $ACCOUNT"
+    echo "  2. Accept the terms if asked"
+    echo "  3. Run this again. It continues with the same project."
+    echo "If it still fails, the details are in setup-debug.log"
     exit 1
   }
 fi
-printf 'PROJECT=%s\n' "$PROJECT" > .env
 
 sed "s/__ADMINS__/'$(printf %s "$ACCOUNT" | tr 'A-Z' 'a-z')'/" firestore.rules.template > firestore.rules
 cat > firebase.json <<JSON
