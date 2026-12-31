@@ -293,6 +293,7 @@ function cartPart() {
   return h('section', { className: 'where' }, h('h2', {}, 'איפה המחשבים כרגע?'),
     h('p', {}, inside.length ? `${parts.join(', ')}. מצאת מחשב, או לקחת אחד? לוחצים עליו ומעדכנים.` : computersReady ? 'רשימת המחשבים עוד ריקה.' : 'רגע…'),
     inside.length > 0 && h('div', { className: 'rig' }, h('div', { className: 'cart' }, inside.map(laptop)), h('div', { className: 'wheels' }, h('i'), h('i'))),
+    computersReady && !computers.length && user.admin && fillButton('למלא את העגלה מהקובץ computers.json'),
     outside.length > 0 && h('div', { className: 'outside' }, outside.map(c => h('button', { 'data-focus': 'c' + c.id, onclick: () => computerDialog(c) }, h('b', {}, c.name), placeText(c)))));
 }
 function computerDialog(c) {
@@ -347,6 +348,21 @@ function toast(text, action, fn) {
 }
 
 /* ---------- admin ---------- */
+// Fills the cart from computers.json. Computers already listed are updated, never doubled.
+function fillButton(text) {
+  return h('label', { className: 'btn fill' }, text, h('input', { type: 'file', accept: '.json', onchange: async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    try {
+      let list;
+      try { list = JSON.parse(await file.text()).map(c => ({ number: c.number, name: c.name, location: c.location, status: c.status, inCart: c.inCart, notes: c.notes })); }
+      catch { throw new Error('זה לא הקובץ הנכון. צריך לבחור את computers.json'); }
+      const batch = fb.writeBatch(db), known = Object.fromEntries(computers.map(c => [c.number, c.id]));
+      for (const c of list) batch.set(known[c.number] ? fb.doc(db, 'computers', known[c.number]) : fb.doc(fb.collection(db, 'computers')), c);
+      await batch.commit(); toast(`העגלה מלאה: ${count(list.length)}`);
+    } catch (err) { toast(explain(err)); }
+  } }));
+}
 let adminOpen = false, tally = null;
 function adminPart() {
   const name = h('input', { maxLength: 30, placeholder: 'למשל: 31' }), inCart = h('input', { type: 'checkbox', checked: true });
@@ -370,13 +386,7 @@ function adminPart() {
     await fb.addDoc(fb.collection(db, 'computers'), { number, name: /^\d+$/.test(number) ? `מחשב ${number}` : number, location: 'עגלה', status: 'active', inCart: inCart.checked, notes: '' });
     toast(`${number} נוסף`);
   }) }, 'הוספה'),
-  computersReady && !computers.length && [h('h3', {}, 'או לטעון את כל הרשימה מהקובץ computers.json'), h('input', { type: 'file', accept: '.json', 'aria-label': 'קובץ מחשבים', onchange: act(async e => {
-    let list;
-    try { list = JSON.parse(await e.target.files[0].text()); } catch { throw new Error('לא הצלחנו לקרוא את הקובץ'); }
-    const batch = fb.writeBatch(db);
-    for (const c of list) batch.set(fb.doc(fb.collection(db, 'computers')), c);
-    await batch.commit(); toast(`נוספו ${list.length} מחשבים`);
-  }) })]);
+  computers.length > 0 && [h('h3', {}, 'להחזיר את כל המחשבים למצב שבקובץ'), fillButton('בחירת הקובץ computers.json')]);
 }
 
 /* ---------- page ---------- */
