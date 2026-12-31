@@ -94,6 +94,7 @@ function listen() {
   stops = [
     fb.onSnapshot(fb.collection(db, 'computers'), s => {
       computers = s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.number.localeCompare(b.number, 'he', { numeric: true }));
+      if (s.empty && user.admin && !s.metadata.fromCache) return fillFirstTime();
       computersReady = true; draw();
     }, lost),
     fb.onSnapshot(fb.query(fb.collection(db, 'lessons'), fb.where('date', '>=', today())), s => { upcoming = lessons(s); draw(); }, lost),
@@ -134,16 +135,26 @@ function change(lesson, key, booking) {
 const newKey = () => fb.doc(fb.collection(db, 'lessons')).id;
 
 /* ---------- the question at the top ---------- */
-function nowText() {
+// Who has the cart this minute: null outside lessons.
+function nowState() {
   const t = clock(), day = today(), list = slot => upcoming[idOf(day, slot)] || [];
   const on = SLOTS.findIndex(([a, b]) => t >= minutes(a) && t < minutes(b));
   if (on < 0 || weekday(day) === 6) return null;
   const holder = hasCart(list(on)), used = list(on).reduce((n, b) => n + b.ids.length, 0);
-  if (holder) {
-    const end = SLOTS.findIndex((_, i) => i >= on && hasCart(list(i + 1))?.uid !== holder.uid);
-    return ['עכשיו היא אצל ', h('span', { className: 'tag hand', style: `background:${color(holder.name)}` }, holder.name), ` עד ${SLOTS[end][1]}`];
-  }
-  return used ? `עכשיו ${count(used)} בשימוש, והשאר בעגלה` : 'עכשיו היא פנויה';
+  if (!holder) return { used };
+  const end = SLOTS.findIndex((_, i) => i >= on && hasCart(list(i + 1))?.uid !== holder.uid);
+  return { holder, until: SLOTS[end][1] };
+}
+let arrived = false;
+function buggy(now) {
+  const inside = computers.filter(c => c.inCart), arrive = !arrived && computersReady;
+  if (computersReady) arrived = true;
+  const sign = now?.holder ? [now.holder.name, h('small', {}, `עד ${now.until}`)] : now ? [now.used ? 'יש עוד מקום' : 'פנויה!'] : null;
+  return h('button', { className: 'buggy' + (arrive ? ' arrive' : ''), 'aria-label': 'איפה המחשבים כרגע?', 'data-focus': 'buggy',
+    onclick: () => document.querySelector('.where').scrollIntoView({ behavior: 'smooth' }) },
+  sign && h('span', { className: 'sign hand', style: `--c:${now.holder ? color(now.holder.name) : '#fff'}` }, sign),
+  h('span', { className: 'frame' }, (inside.length ? inside : Array(15).fill(null)).map(c => h('i', { className: c && stateOf(c) !== 'home' || now?.holder ? 'out' : '' }))),
+  h('span', { className: 'wheels' }, h('i'), h('i')));
 }
 // The nearest completely free lessons, at most two from each day.
 function nearest() {
@@ -156,14 +167,14 @@ function nearest() {
   return found.slice(0, 4);
 }
 function nowPart() {
-  const now = nowText(), day = today(), t = clock();
+  const now = nowState(), day = today(), t = clock();
   const when = l => l.date === day && t >= minutes(SLOTS[l.slot][0]) ? 'ממש עכשיו' : dayText(l.date);
-  return h('section', { className: 'now' }, h('h1', {}, `${user.name.split(' ')[0]}, מתי צריך את העגלה?`), now && h('p', {}, now),
+  return h('div', { className: 'scene' }, h('div', { className: 'ask' }, h('h1', {}, `${user.name.split(' ')[0]}, מתי צריך את העגלה?`), h('p', {}, 'אלה השיעורים הפנויים הכי קרובים:'),
     h('div', { className: 'tickets' }, nearest().map(l => h('button', { className: 'ticket', 'aria-pressed': String(picked.has(l.id)), 'data-focus': 't' + l.id, onclick: () => {
       shownDay = l.date;
       if (sunday(l.date) !== weekStart) showWeek(sunday(l.date), 'fromnext');
       pick(l.id);
-    } }, h('span', {}, when(l)), h('b', {}, `שיעור ${l.slot + 1}`), h('span', {}, h('bdi', { dir: 'ltr' }, SLOTS[l.slot].join('-')))))));
+    } }, h('span', {}, when(l)), h('b', {}, `שיעור ${l.slot + 1}`), h('span', {}, h('bdi', { dir: 'ltr' }, SLOTS[l.slot].join('-'))))))), buggy(now));
 }
 function mineLine() {
   const mine = Object.values(upcoming).flat().filter(b => b.mine && !isPast(b.date, b.slot)).sort((a, b) => a.lesson < b.lesson ? -1 : 1);
@@ -185,11 +196,18 @@ function weekPart() {
     const id = idOf(date, slot), list = week[id] || [], past = isPast(date, slot), cart = hasCart(list);
     const used = list.reduce((n, b) => n + b.ids.length, 0), left = total - used;
     return h('div', { className: 'cell' + cls(date) + (past ? ' past' : '') + (AFTER_BREAK.includes(slot) ? ' break' : ''), 'data-day': date },
-      list.map(b => h('button', { className: 'card hand' + (b.mine ? ' mine' : '') + (!first && !seen.has(b.key) ? ' new' : ''), style: `--c:${color(b.name)}`,
-        'data-focus': b.key, onclick: () => bookingDialog(b) }, b.name, b.ids[0] !== CART && h('small', {}, count(b.ids.length)), b.notes && h('small', {}, b.notes))),
+      list.map(b => h('button', { className: 'card hand' + joins(date, slot, b) + (b.mine ? ' mine' : '') + (!first && !seen.has(b.key) ? ' new' : ''), style: `--c:${color(b.name)}`,
+        'data-focus': b.key, onclick: () => bookingDialog(b) }, h('span', { className: 'who' }, b.name), b.ids[0] !== CART && h('small', {}, count(b.ids.length)), b.notes && h('small', {}, b.notes))),
       !past && !cart && (!list.length || left > 0) && h('button', { className: 'free' + (list.length ? ' some' : ''), style: `--c:${color(user.name)}`, 'aria-pressed': String(picked.has(id)), 'data-focus': id,
         'aria-label': `יום ${DAYS[weekday(date)]} ${short(date)}, שיעור ${slot + 1}, ${list.length ? `נשארו ${left}` : 'פנוי'}`,
-        onclick: () => pick(id) }, picked.has(id) ? h('span', { className: 'hand' }, user.name) : list.length ? `נשארו ${left}` : h('span', { className: 'plus', 'data-name': user.name }, '+')));
+        'data-pick': id, onclick: () => { if (dragged !== id) pick(id); dragged = ''; } }, picked.has(id) ? h('span', { className: 'hand' }, user.name) : list.length ? `נשארו ${left}` : h('span', { className: 'plus', 'data-name': user.name }, '+')));
+  };
+  // Lessons in a row by the same teacher read as one block.
+  const same = (a, b) => a && b && a.uid === b.uid && a.ids[0] === CART && b.ids[0] === CART;
+  const joins = (date, slot, b) => {
+    const near = i => i >= 0 && i < SLOTS.length ? (week[idOf(date, i)] || [])[0] : null;
+    return (!AFTER_BREAK.includes(slot) && same(b, near(slot - 1)) && !b.notes ? ' cont' : '')
+      + (!AFTER_BREAK.includes(slot + 1) && same(b, near(slot + 1)) && !near(slot + 1).notes ? ' more' : '');
   };
   const full = d => SLOTS.filter((_, i) => (week[idOf(d, i)] || []).length).length / 6 * 100;
   const sheet = h('div', { className: 'sheet ' + slide }, h('div', { className: 'corner' }),
@@ -210,7 +228,7 @@ function weekPart() {
   });
   return h('section', {},
     h('div', { className: 'weekbar' }, h('h2', {}, relative || weekTitle(weekStart), relative && h('small', {}, weekTitle(weekStart))),
-      weekStart >= sunday(day) && h('span', { className: 'hint' }, 'או בוחרים כאן, אפשר כמה שיעורים יחד'),
+      weekStart >= sunday(day) && h('span', { className: 'hint' }, 'לוחצים או גוררים על כמה שיעורים'),
       weekStart !== firstWeek() && h('button', { className: 'today-btn', onclick: () => showWeek(firstWeek(), weekStart > firstWeek() ? 'fromprev' : 'fromnext') }, 'חזרה להיום'),
       h('button', { className: 'arrow', 'aria-label': 'שבוע קודם', 'data-focus': 'prev', onclick: () => showWeek(addDays(weekStart, -7), 'fromprev') }, '→'),
       h('button', { className: 'arrow', 'aria-label': 'שבוע הבא', 'data-focus': 'next', onclick: () => showWeek(addDays(weekStart, 7), 'fromnext') }, '←')),
@@ -220,6 +238,19 @@ function weekPart() {
 }
 
 /* ---------- taking the cart ---------- */
+// With a mouse, pressing and dragging picks (or drops) every free lesson on the way.
+let drag = null, dragged = '';
+const under = e => e.target.closest?.('[data-pick]')?.dataset.pick;
+document.addEventListener('pointerdown', e => {
+  const id = under(e); dragged = '';
+  if (!id || e.pointerType !== 'mouse' || e.button) return;
+  drag = { adding: !picked.has(id) }; dragged = id; pick(id);
+});
+document.addEventListener('pointerover', e => {
+  const id = drag && under(e);
+  if (id && picked.has(id) !== drag.adding) { dragged = id; pick(id); }
+});
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { drag = null; });
 function pick(id) {
   picked.has(id) ? picked.delete(id) : picked.add(id);
   trayError = ''; $('toast').hidden = true;
@@ -235,7 +266,7 @@ function pickedText() {
 function drawTray() {
   // Someone may have taken a picked lesson while this was open.
   for (const id of [...picked]) if (hasCart(at(id)) || isPast(id.slice(0, 10), +id.slice(-1))) { picked.delete(id); trayError = 'שיעור שבחרת נתפס הרגע, אז הורדנו אותו'; }
-  if (!picked.size) { if (trayError) toast(trayError); resetTray(); $('tray').replaceChildren(); return; }
+  if (!picked.size) { if (trayError) toast(trayError); resetTray(); $('tray').querySelector('.tray:not(.leave)')?.remove(); return; }
   if (sliding) return;
   const open = openNumbers(), shared = isShared(), total = Math.min(amount, open.length), all = () => !shared && amount >= open.length;
   const words = () => saving ? 'רגע…' : all() ? 'לקחת את כל העגלה' : `לקחת ${count(Math.min(amount, open.length))}`;
@@ -250,7 +281,8 @@ function drawTray() {
       big.textContent = label(); go.textContent = words(); slider.setAttribute('aria-valuetext', label());
       [...mini.children].forEach((el, i) => el.classList.toggle('in', i < e.target.value));
     } });
-  $('tray').replaceChildren(h('div', { className: 'tray', role: 'region', 'aria-label': 'לקיחת מחשבים', style: $('tray').firstChild ? 'animation:none' : '' }, h('div', { className: 'tray-in' },
+  const before = $('tray').querySelector('.tray:not(.leave)');
+  $('tray').replaceChildren(h('div', { className: 'tray', role: 'region', 'aria-label': 'לקיחת מחשבים', style: before ? 'animation:none' : '' }, h('div', { className: 'wheels', 'aria-hidden': 'true' }, h('i'), h('i')), h('div', { className: 'tray-in' },
     h('div', { className: 'picked' }, picked.size === 1 ? 'שיעור אחד' : `${picked.size} שיעורים`, h('small', {}, pickedText())),
     open.length > 1 && h('div', { className: 'much' }, h('div', {}, big, mini), slider),
     h('input', { className: 'note', placeholder: 'לאיזו כיתה? לא חובה', 'aria-label': 'הערה', maxLength: 200, value: note, 'data-focus': 'note',
@@ -280,16 +312,18 @@ async function take() {
     trayError = (done.length ? `${done.length} נשמרו, אבל לא הכול. ` : 'לא נשמר. ') + explain(results.find(r => r.status === 'rejected').reason);
   } else {
     const where = pickedText();
-    resetTray(); ride(whole ? 15 : booking.ids.length);
+    leave(); resetTray();
     toast(`יש! ${where}`, 'ביטול', () => Promise.all(done.map(([id, key]) => change(id, key))));
   }
   draw();
 }
-// The loaded cart drives across the screen when a booking succeeds.
-function ride(load) {
-  const el = h('div', { className: 'ride', 'aria-hidden': 'true' }, h('div', { className: 'box' }, Array.from({ length: Math.min(load, 15) }, () => h('i'))), h('b'), h('b'));
+// The cart that was just loaded drives off the screen.
+function leave() {
+  const el = $('tray').querySelector('.tray');
+  if (!el) return;
+  el.style.animation = ''; el.classList.add('leave'); el.inert = true;
   el.addEventListener('animationend', e => { if (e.target === el) el.remove(); });
-  document.body.append(el); setTimeout(() => el.remove(), 3000);
+  setTimeout(() => el.remove(), 2000);
 }
 
 /* ---------- where the computers are ---------- */
@@ -305,11 +339,11 @@ function cartPart() {
   const inside = computers.filter(c => c.inCart), outside = computers.filter(c => !c.inCart);
   const n = s => inside.filter(c => stateOf(c) === s).length;
   const parts = [`${n('home')} בעגלה`, n('away') && `${n('away')} אצל מורים`, n('lost') && `${n('lost')} לא ברור איפה`, n('broken') && `${n('broken')} לא תקינים`].filter(Boolean);
+  if (!computers.length) return h('section', { className: 'where' });
   return h('section', { className: 'where' }, h('h2', {}, 'איפה המחשבים כרגע?'),
-    h('p', {}, inside.length ? `${parts.join(', ')}. מצאת מחשב, או לקחת אחד? לוחצים עליו ומעדכנים.` : computersReady ? 'רשימת המחשבים עוד ריקה.' : 'רגע…'),
+    h('p', {}, inside.length ? `${parts.join(', ')}. מצאת מחשב, או לקחת אחד? לוחצים עליו ומעדכנים.` : ''),
     inside.length > 0 && h('div', { className: 'rig' }, h('div', { className: 'cart' }, inside.map(laptop)), h('div', { className: 'wheels' }, h('i'), h('i'))),
-    computersReady && !computers.length && user.admin && fillButton('למלא את העגלה מהקובץ computers.json'),
-    outside.length > 0 && h('div', { className: 'outside' }, outside.map(c => h('button', { 'data-focus': 'c' + c.id, onclick: () => computerDialog(c) }, h('b', {}, c.name), placeText(c)))));
+    outside.length > 0 && h('div', { className: 'outside' }, outside.map(c => h('button', { 'data-focus': 'c' + c.id, onclick: () => computerDialog(c) }, h('b', {}, c.name), ' ', placeText(c)))));
 }
 function computerDialog(c) {
   const s = stateOf(c), save = async (status, location) => {
@@ -363,20 +397,18 @@ function toast(text, action, fn) {
 }
 
 /* ---------- admin ---------- */
-// Fills the cart from computers.json. Computers already listed are updated, never doubled.
-function fillButton(text) {
-  return h('label', { className: 'btn fill' }, text, h('input', { type: 'file', accept: '.json', onchange: async e => {
-    const file = e.target.files[0];
-    e.target.value = '';
-    try {
-      let list;
-      try { list = JSON.parse(await file.text()).map(c => ({ number: c.number, name: c.name, location: c.location, status: c.status, inCart: c.inCart, notes: c.notes })); }
-      catch { throw new Error('זה לא הקובץ הנכון. צריך לבחור את computers.json'); }
-      const batch = fb.writeBatch(db), known = Object.fromEntries(computers.map(c => [c.number, c.id]));
-      for (const c of list) batch.set(known[c.number] ? fb.doc(db, 'computers', known[c.number]) : fb.doc(fb.collection(db, 'computers')), c);
-      await batch.commit(); toast(`העגלה מלאה: ${count(list.length)}`);
-    } catch (err) { toast(explain(err)); }
-  } }));
+// The school's computers, as listed in the last weekly sheet. Used once, when the list is still empty.
+// This file is public, so it says "a teacher" and not which one.
+const LOST = [2, 4, 6, 8, 12, 19, 21, 24, 25, 30], BROKEN = [28];
+const FIRST_LIST = [
+  ...Array.from({ length: 30 }, (_, i) => i + 1).map(n => ({ number: String(n), name: `מחשב ${n}`, inCart: true, notes: n === 13 ? 'האות י׳ לא עובדת' : '',
+    ...(LOST.includes(n) ? { status: 'maintenance', location: 'לא ברור' } : BROKEN.includes(n) ? { status: 'not-usable', location: 'לא תקין' } : { status: 'active', location: 'עגלה' }) })),
+  ...[['מחשב אנגלית 2', 'מורה'], ['מחשב מדעים', 'מורה'], ['C', 'עגלה']].map(([name, location]) => ({ number: name, name, location, status: 'active', inCart: false, notes: '' })),
+];
+async function fillFirstTime() {
+  const batch = fb.writeBatch(db);  // fixed ids, so two open tabs cannot create doubles
+  FIRST_LIST.forEach((c, i) => batch.set(fb.doc(db, 'computers', `first-${i + 1}`), c));
+  try { await batch.commit(); } catch (err) { toast(explain(err)); }
 }
 let adminOpen = false, tally = null;
 function adminPart() {
@@ -400,8 +432,7 @@ function adminPart() {
     if (computers.some(c => c.number === number)) throw new Error(`${number} כבר ברשימה`);
     await fb.addDoc(fb.collection(db, 'computers'), { number, name: /^\d+$/.test(number) ? `מחשב ${number}` : number, location: 'עגלה', status: 'active', inCart: inCart.checked, notes: '' });
     toast(`${number} נוסף`);
-  }) }, 'הוספה'),
-  computers.length > 0 && [h('h3', {}, 'להחזיר את כל המחשבים למצב שבקובץ'), fillButton('בחירת הקובץ computers.json')]);
+  }) }, 'הוספה'));
 }
 
 /* ---------- page ---------- */
@@ -412,8 +443,9 @@ function draw() {
   const active = document.activeElement, focus = active?.dataset?.focus, caret = active?.selectionStart;
   const typing = active?.closest?.('.admin') && active.tagName === 'INPUT';
   if (!typing) $('main').replaceChildren(h('div', { className: 'page' },
-    h('div', { className: 'top' }, h('b', {}, 'עגלת המחשבים'), h('span', {}, `${user.name} `, h('button', { className: 'quiet', onclick: () => fb.signOut(auth) }, 'יציאה'))),
-    nowPart(), mineLine(), weekPart(), cartPart(), user.admin && adminPart()));
+    h('header', { className: 'hall' }, h('div', { className: 'wrap' },
+      h('div', { className: 'top' }, h('b', {}, 'עגלת המחשבים'), h('span', {}, `${user.name} `, h('button', { className: 'quiet', onclick: () => fb.signOut(auth) }, 'יציאה'))), nowPart())),
+    h('div', { className: 'wrap' }, mineLine(), weekPart(), cartPart(), user.admin && adminPart())));
   drawTray();
   if (focus && document.activeElement !== active) {
     const el = document.querySelector(`[data-focus="${CSS.escape(focus)}"]`);
@@ -432,14 +464,12 @@ async function login(e) {
   } finally { button.disabled = false; }
 }
 function door() {
-  const out = { 4: 'away', 9: 'away', 12: 'lost' };
   $('tray').replaceChildren(); if ($('dialog').open) close();
-  $('main').replaceChildren(h('div', { className: 'door' },
-    h('h1', {}, 'מי לוקח את העגלה?'),
-    h('div', {}, h('p', {}, 'כאן רואים אצל מי המחשבים, ותופסים אותם לשיעור. כל הקודם זוכה.'),
-      h('button', { className: 'btn go', onclick: login }, 'כניסה עם Google'), h('p', { id: 'loginError', className: 'problem', role: 'alert', style: 'margin-top:12px' })),
-    h('div', { className: 'rig', 'aria-hidden': 'true' }, h('div', { className: 'cart' }, Array.from({ length: 15 }, (_, i) =>
-      h('div', { className: 'pc ' + (out[i] || ''), style: `--i:${i};--c:${COLORS[i % 8]}` }, String(i + 1)))), h('div', { className: 'wheels' }, h('i'), h('i')))));
+  $('main').replaceChildren(h('div', { className: 'door' }, h('div', { className: 'words' },
+    h('h1', {}, 'מי לוקח את העגלה?'), h('p', {}, 'כאן רואים אצל מי המחשבים, ולוקחים אותם לשיעור. כל הקודם זוכה.'),
+    h('button', { className: 'btn go', onclick: login }, 'כניסה עם Google'), h('p', { id: 'loginError', className: 'problem', role: 'alert', style: 'margin:12px 0 0' })),
+  h('div', { className: 'buggy arrive', 'aria-hidden': 'true' }, h('div', { className: 'frame' }, Array.from({ length: 15 }, (_, i) =>
+    h('i', { style: `--i:${i}` }))), h('div', { className: 'wheels' }, h('i'), h('i')))));
 }
 const problem = text => $('main').replaceChildren(h('p', { className: 'wait' }, text));
 
