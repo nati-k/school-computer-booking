@@ -20,7 +20,12 @@ fb() { firebase --account "$ACCOUNT" "$@"; }
 
 echo "Project: $PROJECT"
 if ! fb projects:list --json | grep -qF "\"$PROJECT\""; then
-  fb projects:create "$PROJECT" --display-name "School computers"
+  fb projects:create "$PROJECT" --display-name "School computers" || {
+    echo
+    echo "The project was not created. If this account is new to Firebase, open"
+    echo "https://console.firebase.google.com as $ACCOUNT, accept the terms, and run this again."
+    exit 1
+  }
 fi
 printf 'PROJECT=%s\n' "$PROJECT" > .env
 
