@@ -22,14 +22,8 @@ service cloud.firestore {
           && text(d.location, 80) && text(d.notes, 200) && d.inCart is bool
           && d.status in ['active', 'maintenance', 'not-usable'];
       }
-      // Like the shared sheet: anyone signed in may say where a computer is.
-      function onlyWhereabouts() {
-        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['location', 'status', 'notes']);
-      }
-      allow read: if signedIn();
-      allow create: if isAdmin() && valid();
-      allow delete: if isAdmin();
-      allow update: if valid() && (isAdmin() || (signedIn() && onlyWhereabouts()));
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && valid();
     }
 
     // One document per lesson, so two people can never take the cart at once.

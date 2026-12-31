@@ -73,7 +73,9 @@ async function connect() {
   const { emulator, ...options } = settings.emulator ? settings : await fetch('/__/firebase/init.json').then(r => r.json());
   fb = { ...a, ...f };
   const instance = app.initializeApp(options);
-  auth = a.getAuth(instance); db = f.getFirestore(instance);
+  auth = a.getAuth(instance); 
+  // Phone browsers can hold back a streamed answer, so there each update comes as an answer of its own.
+  db = f.initializeFirestore(instance, matchMedia('(pointer: coarse)').matches ? { experimentalForceLongPolling: true } : {});
   if (emulator) {  // only set by the automated tests
     a.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     f.connectFirestoreEmulator(db, '127.0.0.1', 8080);
@@ -85,20 +87,21 @@ function explain(err) {
   if (/unavailable|network/.test(err.code)) return 'אין חיבור לאינטרנט כרגע';
   return `משהו השתבש (${err.code}). שווה לנסות שוב`;
 }
-const lessons = snapshot => Object.fromEntries(snapshot.docs.map(d => [d.id, Object.entries(d.data().bookings)
-  .map(([key, b]) => ({ ...b, key, date: d.id.slice(0, 10), slot: +d.id.slice(-1), lesson: d.id, mine: b.uid === user.uid }))]));
+const bookingsOf = (id, bookings) => Object.entries(bookings)
+  .map(([key, b]) => ({ ...b, key, date: id.slice(0, 10), slot: +id.slice(-1), lesson: id, mine: b.uid === user.uid }));
+const lessons = snapshot => Object.fromEntries(snapshot.docs.map(d => [d.id, bookingsOf(d.id, d.data().bookings)]));
 
 // Everything is live: a booking by anyone appears on every open screen by itself.
 function listen() {
   const lost = err => { if (user) toast(explain(err)); };
   stops = [
-    fb.onSnapshot(fb.collection(db, 'computers'), s => {
+    user.admin && fb.onSnapshot(fb.collection(db, 'computers'), s => {
       computers = s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.number.localeCompare(b.number, 'he', { numeric: true }));
-      if (s.empty && user.admin && !s.metadata.fromCache) return fillFirstTime();
+      if (s.empty && !s.metadata.fromCache) return fillFirstTime();
       computersReady = true; draw();
     }, lost),
     fb.onSnapshot(fb.query(fb.collection(db, 'lessons'), fb.where('date', '>=', today())), s => { upcoming = lessons(s); draw(); }, lost),
-  ];
+  ].filter(Boolean);
   showWeek(firstWeek());
 }
 function showWeek(start, direction = '') {
@@ -116,12 +119,13 @@ const whatText = b => b.ids[0] === CART ? 'כל העגלה' : count(b.ids.length
 
 // Reads and writes the lesson in one step, so a clash with someone else is always caught.
 // With a booking it adds or updates it, without one it removes it.
-function change(lesson, key, booking, mustExist) {
+async function change(lesson, key, booking, mustExist) {
+  await waking;
   const ref = fb.doc(db, 'lessons', lesson);
-  return fb.runTransaction(db, async tx => {
+  const saved = await fb.runTransaction(db, async tx => {
     const { bookings, taken } = (await tx.get(ref)).data() || { bookings: {}, taken: [] };
     const mine = bookings[key];
-    if (!mine && (mustExist || !booking)) { if (booking) throw new Error('ההזמנה הזאת כבר בוטלה'); return; }
+    if (!mine && (mustExist || !booking)) { if (booking) throw new Error('ההזמנה הזאת כבר בוטלה'); return bookings; }
     delete bookings[key];
     let now = mine ? taken.filter(i => !mine.ids.includes(i)) : taken;
     if (booking) {
@@ -130,8 +134,26 @@ function change(lesson, key, booking, mustExist) {
       bookings[key] = booking; now = [...now, ...booking.ids];
     }
     tx.set(ref, { date: lesson.slice(0, 10), bookings, taken: now, change: key });
+    return bookings;
   });
+  // What was just saved shows at once, without waiting for the live update to come back.
+  if (!user) return;
+  const list = bookingsOf(lesson, saved), date = lesson.slice(0, 10);
+  if (date >= today()) upcoming = { ...upcoming, [lesson]: list };
+  if (date >= weekStart && date <= addDays(weekStart, 5)) week = { ...week, [lesson]: list };
+  draw();
 }
+// A phone that slept keeps a dead connection, so coming back to the page opens a new one.
+let waking = null, hiddenAt = 0;
+function wake() {
+  if (!user || waking) return;
+  waking = fb.disableNetwork(db).then(() => fb.enableNetwork(db)).catch(() => {}).finally(() => { waking = null; });
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now(); else if (Date.now() - hiddenAt > 5000) wake();
+});
+addEventListener('online', wake);
+addEventListener('pageshow', e => { if (e.persisted) wake(); });
 const newKey = () => fb.doc(fb.collection(db, 'lessons')).id;
 
 /* ---------- the line at the top ---------- */
@@ -147,9 +169,9 @@ function nowState() {
 }
 function nowPart() {
   const now = nowState(), who = now?.holder;
-  return h('button', { className: 'now', 'data-focus': 'now', onclick: () => document.querySelector('.where').scrollIntoView({ behavior: 'smooth' }) },
+  return now && h('span', { className: 'now' },
     who ? ['העגלה עכשיו אצל ', h('b', { className: 'hand', style: `--c:${color(who.name)}` }, who.name), ` עד ${now.until}`]
-      : now ? 'העגלה פנויה עכשיו' : 'איפה המחשבים?');
+      : 'העגלה פנויה עכשיו');
 }
 // A shortcut to the nearest completely free lesson.
 function nextFree() {
@@ -335,7 +357,7 @@ function placeEditor() {
 }
 addEventListener('resize', placeEditor);
 
-/* ---------- where the computers are ---------- */
+/* ---------- where the computers are, for the admin only ---------- */
 const stateOf = c => c.status === 'not-usable' ? 'broken' : c.status === 'maintenance' ? 'lost' : !c.location || c.location === 'עגלה' ? 'home' : 'away';
 const placeText = c => ({ broken: 'לא תקין', lost: 'לא ברור איפה', home: 'בעגלה', away: `אצל ${c.location}` })[stateOf(c)];
 function laptop(c) {
@@ -348,9 +370,9 @@ function cartPart() {
   const inside = computers.filter(c => c.inCart), outside = computers.filter(c => !c.inCart);
   const n = s => inside.filter(c => stateOf(c) === s).length;
   const parts = [`${n('home')} בעגלה`, n('away') && `${n('away')} אצל מורים`, n('lost') && `${n('lost')} לא ברור איפה`, n('broken') && `${n('broken')} לא תקינים`].filter(Boolean);
-  if (!computers.length) return h('section', { className: 'where' });
-  return h('section', { className: 'where' }, h('h2', {}, 'איפה המחשבים כרגע?'),
-    h('p', {}, inside.length ? `${parts.join(', ')}. מצאת מחשב, או לקחת אחד? לוחצים עליו ומעדכנים.` : ''),
+  if (!computers.length) return null;
+  return h('section', { className: 'where' }, h('h3', {}, 'איפה המחשבים כרגע?'),
+    h('p', {}, inside.length ? `${parts.join(', ')}. לוחצים על מחשב כדי לעדכן.` : ''),
     inside.length > 0 && h('div', { className: 'rig' }, h('div', { className: 'cart' }, inside.map(laptop)), h('div', { className: 'wheels' }, h('i'), h('i'))),
     outside.length > 0 && h('div', { className: 'outside' }, outside.map(c => h('button', { 'data-focus': 'c' + c.id, onclick: () => computerDialog(c) }, h('b', {}, c.name), ' ', placeText(c)))));
 }
@@ -371,7 +393,7 @@ function computerDialog(c) {
     h('label', { className: 'field' }, 'אצל מישהו אחר', who), h('label', { className: 'field' }, 'הערה', notes), error,
     h('div', { className: 'ends' }, h('button', { className: 'btn', onclick: () => who.value.trim() && who.value.trim() !== c.location ? save('active', who.value.trim()) : save(c.status, c.location) }, 'שמירה'),
       h('button', { className: 'quiet', onclick: close }, 'סגירה'),
-      user.admin && h('button', { className: 'quiet red', onclick: async () => {
+      h('button', { className: 'quiet red', onclick: async () => {
         if (!confirm(`להוציא את ${c.name} מהרשימה?`)) return;
         try { await fb.deleteDoc(fb.doc(db, 'computers', c.id)); close(); } catch (err) { error.textContent = explain(err); } } }, 'הוצאה מהרשימה')));
 }
@@ -431,6 +453,7 @@ function adminPart() {
     Object.values(lessons(await fb.getDocs(fb.collection(db, 'lessons')))).flat().forEach(b => { n[b.name] = (n[b.name] || 0) + 1; });
     tally = Object.entries(n).sort((a, b) => b[1] - a[1]); draw();
   }) }, h('summary', {}, 'ניהול'),
+  cartPart(),
   h('h3', {}, 'כמה שיעורים לקח כל אחד'),
   h('div', { className: 'tally' }, tally?.length ? tally.map(([who, n]) => h('span', { style: `--c:${color(who)}` }, `${who} ${n}`)) : tally ? 'עוד אין הזמנות' : 'סופר…'),
   h('h3', {}, 'מחשב חדש'),
@@ -440,6 +463,7 @@ function adminPart() {
     if (!number) return name.focus();
     if (computers.some(c => c.number === number)) throw new Error(`${number} כבר ברשימה`);
     await fb.addDoc(fb.collection(db, 'computers'), { number, name: /^\d+$/.test(number) ? `מחשב ${number}` : number, location: 'עגלה', status: 'active', inCart: inCart.checked, notes: '' });
+    name.blur(); draw();  // the list is not redrawn while someone types in it
     toast(`${number} נוסף`);
   }) }, 'הוספה'));
 }
@@ -454,7 +478,7 @@ function draw() {
   if (!typing) $('main').replaceChildren(h('div', { className: 'page' },
     h('div', { className: 'wrap' },
       h('header', { className: 'top' }, h('b', { className: 'brand' }, 'עגלת המחשבים'), nowPart(), h('span', { className: 'me' }, `${user.name} `, h('button', { className: 'quiet', onclick: () => fb.signOut(auth) }, 'יציאה'))),
-      weekPart(), mineLine(), cartPart(), user.admin && adminPart())));
+      weekPart(), mineLine(), user.admin && adminPart())));
   placeEditor();
   if (focus && document.activeElement !== active) {
     const el = document.querySelector(`[data-focus="${CSS.escape(focus)}"]`);
