@@ -52,14 +52,11 @@ test('the whole cart can only be taken once', async () => {
   await no(setDoc(at(bob), lesson({ ann: booking('ann'), bob: booking('bob') }, 'bob')))
   await yes(setDoc(at(bob, DAY, 1), cart('bob')))
 })
-test('several teachers can share the cart, never the same computer', async () => {
-  const ann = booking('ann', ['1', '2', '3']), bob = user('bob')
-  await yes(setDoc(at(user('ann')), lesson({ ann }, 'ann')))
-  await no(setDoc(at(bob), lesson({ ann, bob: booking('bob', ['3', '4']) }, 'bob')))
-  await no(setDoc(at(bob), lesson({ ann, bob: booking('bob') }, 'bob')))
-  await no(setDoc(at(bob), { ...lesson({ ann, bob: booking('bob', ['3', '4']) }, 'bob'), taken: ['1', '2', '4'] }))
-  await no(setDoc(at(bob), { ...lesson({ ann, bob: booking('bob', ['4']) }, 'bob'), taken: ['4'] }))
-  await yes(setDoc(at(bob), lesson({ ann, bob: booking('bob', ['4', '5']) }, 'bob')))
+test('nobody takes only part of the cart', async () => {
+  const ann = user('ann')
+  for (const ids of [['1'], ['1', '2'], ['cart', '1']]) await no(setDoc(at(ann), lesson({ ann: booking('ann', ids) }, 'ann')))
+  await yes(setDoc(at(ann), cart('ann')))
+  await no(setDoc(at(ann), lesson({ ann: booking('ann', ['1']) }, 'ann')))
 })
 test('malformed bookings are refused', async () => {
   const ann = user('ann'), tries = [booking('bob'), booking('ann', ['cart'], { name: 'bob' }), booking('ann', ['cart'], { notes: 'x'.repeat(201) }),
@@ -76,4 +73,13 @@ test('only the owner or the admin cancels, and the past stays', async () => {
   await yes(setDoc(at(user('boss')), lesson({}, 'bob')))
   await seed(db => setDoc(at(db, -7), cart('ann', -7)))
   await no(setDoc(at(ann, -7), lesson({}, 'ann', -7))); await yes(setDoc(at(user('boss'), -7), lesson({}, 'ann', -7)))
+})
+test('only the owner changes the note, and not in the past', async () => {
+  const ann = user('ann'), noted = n => lesson({ ann: booking('ann', ['cart'], { notes: 'x' }) }, 'ann', n)
+  await yes(setDoc(at(ann), cart('ann'))); await yes(setDoc(at(ann), noted()))
+  for (const other of [user('bob'), user('boss')]) await no(setDoc(at(other), cart('ann')))
+  await no(setDoc(at(user('bob')), lesson({ ann: booking('bob') }, 'ann')))
+  await no(setDoc(at(ann), { ...cart('ann'), taken: [] }))
+  await seed(db => setDoc(at(db, -7), cart('ann', -7)))
+  await no(setDoc(at(ann, -7), noted(-7)))
 })

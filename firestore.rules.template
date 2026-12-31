@@ -32,11 +32,10 @@ service cloud.firestore {
       allow update: if valid() && (isAdmin() || (signedIn() && onlyWhereabouts()));
     }
 
-    // One document per lesson, so two people can never take the same computers at once.
-    //   bookings: { bookingId: { uid, name, notes, ids } }
-    //   ids:      ['cart'] for the whole cart, or a list of computer numbers
+    // One document per lesson, so two people can never take the cart at once.
+    //   bookings: { bookingId: { uid, name, notes, ids } }, with ids always ['cart']
     //   taken:    every id that is booked in this lesson
-    //   change:   the one bookingId being added or removed
+    //   change:   the one bookingId being added, changed or removed
     match /lessons/{id} {
       function old() { return resource == null ? { 'bookings': {}, 'taken': [] } : resource.data; }
       function start() {
@@ -53,23 +52,27 @@ service cloud.firestore {
           && d.keys().hasOnly(['date', 'bookings', 'taken', 'change'])
           && d.date == id.split('_')[0] && d.taken is list;
       }
-      function free(ids) {
-        return ids is list && ids.size() > 0 && ids.size() <= 60 && ids.toSet().size() == ids.size()
-          && ids.join(',').size() < 1000
-          && ('cart' in ids
-            ? ids.size() == 1 && old().taken.size() == 0
-            : !old().taken.hasAny(ids) && !('cart' in old().taken));
-      }
-      function validAdd(key) {
-        let d = request.resource.data;
-        let diff = d.bookings.diff(old().bookings);
-        let b = d.bookings[key];
+      // There is one cart: whoever comes first takes all of it.
+      function free(ids, others) { return ids == ['cart'] && others.size() == 0; }
+      function validBooking(b, others) {
         return bookable()
-          && diff.affectedKeys().hasOnly([key]) && diff.addedKeys().hasAll([key])
           && b.keys().hasOnly(['uid', 'name', 'notes', 'ids'])
           && b.uid == request.auth.uid && b.name == request.auth.token.name && text(b.notes, 200)
-          && free(b.ids)
-          && d.taken.toSet() == old().taken.toSet().union(b.ids.toSet());
+          && free(b.ids, others)
+          && request.resource.data.taken.toSet() == others.union(b.ids.toSet());
+      }
+      function validAdd(key) {
+        let diff = request.resource.data.bookings.diff(old().bookings);
+        return diff.affectedKeys().hasOnly([key]) && diff.addedKeys().hasAll([key])
+          && validBooking(request.resource.data.bookings[key], old().taken.toSet());
+      }
+      // Only the teacher who took the lesson may change its note.
+      function validEdit(key) {
+        let diff = request.resource.data.bookings.diff(old().bookings);
+        let was = old().bookings[key];
+        return diff.affectedKeys().hasOnly([key]) && diff.changedKeys().hasAll([key])
+          && was.uid == request.auth.uid
+          && validBooking(request.resource.data.bookings[key], old().taken.toSet().difference(was.ids.toSet()));
       }
       function validRemove(key) {
         let d = request.resource.data;
@@ -81,7 +84,7 @@ service cloud.firestore {
       }
       allow read: if signedIn();
       allow create, update: if signedIn() && validLesson()
-        && (validAdd(request.resource.data.change) || validRemove(request.resource.data.change));
+        && (validAdd(request.resource.data.change) || validEdit(request.resource.data.change) || validRemove(request.resource.data.change));
     }
   }
 }

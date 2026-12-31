@@ -65,7 +65,7 @@ const FB = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-';
 let fb, auth, db, user = null;
 let computers = [], computersReady = false, week = {}, upcoming = {};  // lesson id -> bookings
 let weekStart, shownDay, slide = '', seen = null, weekReady = false, stops = [], stopWeek;
-let picked = new Set(), amount = Infinity, sliding = false, note = '', trayError = '', saving = false;
+let picked = new Set(), editor = null;  // lessons picked but not taken yet, and the open bubble
 
 async function connect() {
   const [app, a, f] = await Promise.all([import(FB + 'app.js'), import(FB + 'auth.js'), import(FB + 'firestore.js')]);
@@ -111,76 +111,65 @@ function showWeek(start, direction = '') {
     s => { week = lessons(s); weekReady = true; draw(); }, err => { if (user) toast(explain(err)); });
 }
 const at = id => week[id] || upcoming[id] || [];
-const hasCart = list => list.find(b => b.ids[0] === CART);
-const usable = () => computers.filter(c => c.inCart && c.status === 'active');
 const count = n => n === 1 ? 'מחשב אחד' : `${n} מחשבים`;
 const whatText = b => b.ids[0] === CART ? 'כל העגלה' : count(b.ids.length);
 
 // Reads and writes the lesson in one step, so a clash with someone else is always caught.
-function change(lesson, key, booking) {
+// With a booking it adds or updates it, without one it removes it.
+function change(lesson, key, booking, mustExist) {
   const ref = fb.doc(db, 'lessons', lesson);
   return fb.runTransaction(db, async tx => {
     const { bookings, taken } = (await tx.get(ref)).data() || { bookings: {}, taken: [] };
-    let now = taken;
+    const mine = bookings[key];
+    if (!mine && (mustExist || !booking)) { if (booking) throw new Error('ההזמנה הזאת כבר בוטלה'); return; }
+    delete bookings[key];
+    let now = mine ? taken.filter(i => !mine.ids.includes(i)) : taken;
     if (booking) {
-      const clash = Object.values(bookings).find(b => booking.ids[0] === CART || b.ids[0] === CART || b.ids.some(i => booking.ids.includes(i)));
+      const clash = Object.values(bookings)[0];  // there is one cart, and whoever comes first takes all of it
       if (clash) throw new Error(`${clash.name} כבר שם`);
-      bookings[key] = booking; now = [...taken, ...booking.ids];
-    } else if (bookings[key]) {
-      now = taken.filter(i => !bookings[key].ids.includes(i)); delete bookings[key];
-    } else return;
+      bookings[key] = booking; now = [...now, ...booking.ids];
+    }
     tx.set(ref, { date: lesson.slice(0, 10), bookings, taken: now, change: key });
   });
 }
 const newKey = () => fb.doc(fb.collection(db, 'lessons')).id;
 
-/* ---------- the question at the top ---------- */
+/* ---------- the line at the top ---------- */
 // Who has the cart this minute: null outside lessons.
 function nowState() {
   const t = clock(), day = today(), list = slot => upcoming[idOf(day, slot)] || [];
   const on = SLOTS.findIndex(([a, b]) => t >= minutes(a) && t < minutes(b));
   if (on < 0 || weekday(day) === 6) return null;
-  const holder = hasCart(list(on)), used = list(on).reduce((n, b) => n + b.ids.length, 0);
-  if (!holder) return { used };
-  const end = SLOTS.findIndex((_, i) => i >= on && hasCart(list(i + 1))?.uid !== holder.uid);
+  const holder = list(on)[0];
+  if (!holder) return {};
+  const end = SLOTS.findIndex((_, i) => i >= on && list(i + 1)[0]?.uid !== holder.uid);
   return { holder, until: SLOTS[end][1] };
 }
-let arrived = false;
-function buggy(now) {
-  const inside = computers.filter(c => c.inCart), arrive = !arrived && computersReady;
-  if (computersReady) arrived = true;
-  const sign = now?.holder ? [now.holder.name, h('small', {}, `עד ${now.until}`)] : now ? [now.used ? 'יש עוד מקום' : 'פנויה!'] : null;
-  return h('button', { className: 'buggy' + (arrive ? ' arrive' : ''), 'aria-label': 'איפה המחשבים כרגע?', 'data-focus': 'buggy',
-    onclick: () => document.querySelector('.where').scrollIntoView({ behavior: 'smooth' }) },
-  sign && h('span', { className: 'sign hand', style: `--c:${now.holder ? color(now.holder.name) : '#fff'}` }, sign),
-  h('span', { className: 'frame' }, (inside.length ? inside : Array(15).fill(null)).map(c => h('i', { className: c && stateOf(c) !== 'home' || now?.holder ? 'out' : '' }))),
-  h('span', { className: 'wheels' }, h('i'), h('i')));
-}
-// The nearest completely free lessons, at most two from each day.
-function nearest() {
-  const found = [];
-  for (let n = 0; n < 21 && found.length < 4; n++) {
-    const date = addDays(today(), n);
-    if (weekday(date) === 6) continue;
-    found.push(...SLOTS.map((_, slot) => ({ date, slot, id: idOf(date, slot) })).filter(l => !isPast(date, l.slot) && !upcoming[l.id]?.length).slice(0, 2));
-  }
-  return found.slice(0, 4);
-}
 function nowPart() {
-  const now = nowState(), day = today(), t = clock();
-  const when = l => l.date === day && t >= minutes(SLOTS[l.slot][0]) ? 'ממש עכשיו' : dayText(l.date);
-  return h('div', { className: 'scene' }, h('div', { className: 'ask' }, h('h1', {}, `${user.name.split(' ')[0]}, מתי צריך את העגלה?`), h('p', {}, 'אלה השיעורים הפנויים הכי קרובים:'),
-    h('div', { className: 'tickets' }, nearest().map(l => h('button', { className: 'ticket', 'aria-pressed': String(picked.has(l.id)), 'data-focus': 't' + l.id, onclick: () => {
-      shownDay = l.date;
-      if (sunday(l.date) !== weekStart) showWeek(sunday(l.date), 'fromnext');
-      pick(l.id);
-    } }, h('span', {}, when(l)), h('b', {}, `שיעור ${l.slot + 1}`), h('span', {}, h('bdi', { dir: 'ltr' }, SLOTS[l.slot].join('-'))))))), buggy(now));
+  const now = nowState(), who = now?.holder;
+  return h('button', { className: 'now', 'data-focus': 'now', onclick: () => document.querySelector('.where').scrollIntoView({ behavior: 'smooth' }) },
+    who ? ['העגלה עכשיו אצל ', h('b', { className: 'hand', style: `--c:${color(who.name)}` }, who.name), ` עד ${now.until}`]
+      : now ? 'העגלה פנויה עכשיו' : 'איפה המחשבים?');
+}
+// A shortcut to the nearest completely free lesson.
+function nextFree() {
+  for (let n = 0; n < 21; n++) {
+    const date = addDays(today(), n), slot = weekday(date) === 6 ? -1 : SLOTS.findIndex((_, i) => !isPast(date, i) && !upcoming[idOf(date, i)]?.length);
+    if (slot < 0) continue;
+    const id = idOf(date, slot);
+    return h('button', { className: 'ticket', 'data-focus': 'ticket', onclick: () => {
+      shownDay = date;
+      if (sunday(date) !== weekStart) showWeek(sunday(date), 'fromnext');
+      picked.clear(); pick(id); ask();
+    } }, 'הכי קרוב שפנוי: ', h('b', {}, `${dayText(date)}, שיעור ${slot + 1}`));
+  }
+  return null;
 }
 function mineLine() {
   const mine = Object.values(upcoming).flat().filter(b => b.mine && !isPast(b.date, b.slot)).sort((a, b) => a.lesson < b.lesson ? -1 : 1);
   if (!mine.length) return null;
   return h('div', { className: 'mine-line' }, h('span', {}, 'כבר שלך:'), mine.slice(0, 5).map(b =>
-    h('button', { className: 'chip', onclick: () => { shownDay = b.date; if (sunday(b.date) !== weekStart) showWeek(sunday(b.date)); bookingDialog(b); } },
+    h('button', { className: 'chip', onclick: () => { shownDay = b.date; if (sunday(b.date) !== weekStart) showWeek(sunday(b.date)); else draw(); openEditor([b]); } },
       `${dayText(b.date)}, שיעור ${b.slot + 1}`)), mine.length > 5 && h('span', {}, `ועוד ${mine.length - 5}`));
 }
 
@@ -190,17 +179,15 @@ function weekPart() {
   const relative = { [sunday(day)]: 'השבוע', [addDays(sunday(day), 7)]: 'שבוע הבא', [addDays(sunday(day), -7)]: 'שבוע שעבר' }[weekStart];
   const fresh = new Set(Object.values(week).flat().map(b => b.key)), first = !seen;
   const cls = d => d === shownDay ? ' shown' : '';
-  const total = usable().length;
 
   const cell = (date, slot) => {
-    const id = idOf(date, slot), list = week[id] || [], past = isPast(date, slot), cart = hasCart(list);
-    const used = list.reduce((n, b) => n + b.ids.length, 0), left = total - used;
-    return h('div', { className: 'cell' + cls(date) + (past ? ' past' : '') + (AFTER_BREAK.includes(slot) ? ' break' : ''), 'data-day': date },
+    const id = idOf(date, slot), list = week[id] || [], past = isPast(date, slot);
+    return h('div', { className: 'cell' + cls(date) + (past ? ' past' : '') + (AFTER_BREAK.includes(slot) ? ' break' : ''), 'data-day': date, 'data-cell': id },
       list.map(b => h('button', { className: 'card hand' + joins(date, slot, b) + (b.mine ? ' mine' : '') + (!first && !seen.has(b.key) ? ' new' : ''), style: `--c:${color(b.name)}`,
-        'data-focus': b.key, onclick: () => bookingDialog(b) }, h('span', { className: 'who' }, b.name), b.ids[0] !== CART && h('small', {}, count(b.ids.length)), b.notes && h('small', {}, b.notes))),
-      !past && !cart && (!list.length || left > 0) && h('button', { className: 'free' + (list.length ? ' some' : ''), style: `--c:${color(user.name)}`, 'aria-pressed': String(picked.has(id)), 'data-focus': id,
-        'aria-label': `יום ${DAYS[weekday(date)]} ${short(date)}, שיעור ${slot + 1}, ${list.length ? `נשארו ${left}` : 'פנוי'}`,
-        'data-pick': id, onclick: () => { if (dragged !== id) pick(id); dragged = ''; } }, picked.has(id) ? h('span', { className: 'hand' }, user.name) : list.length ? `נשארו ${left}` : h('span', { className: 'plus', 'data-name': user.name }, '+')));
+        'data-focus': b.key, onclick: () => b.mine && !past ? openEditor([b]) : bookingDialog(b) }, h('span', { className: 'who' }, b.name), b.ids[0] !== CART && h('small', {}, count(b.ids.length)), b.notes && h('small', {}, b.notes))),
+      !past && !list.length && h('button', { className: 'free', style: `--c:${color(user.name)}`, 'data-focus': id,
+        'aria-label': `יום ${DAYS[weekday(date)]} ${short(date)}, שיעור ${slot + 1}, פנוי`,
+        'data-pick': id, 'aria-pressed': String(picked.has(id)), onclick: e => { if (!e.detail || !dragged) { pick(id); ask(); } } }, picked.has(id) ? h('span', { className: 'hand' }, user.name) : h('span', { className: 'plus', 'data-name': user.name }, '+')));
   };
   // Lessons in a row by the same teacher read as one block.
   const same = (a, b) => a && b && a.uid === b.uid && a.ids[0] === CART && b.ids[0] === CART;
@@ -228,7 +215,7 @@ function weekPart() {
   });
   return h('section', {},
     h('div', { className: 'weekbar' }, h('h2', {}, relative || weekTitle(weekStart), relative && h('small', {}, weekTitle(weekStart))),
-      weekStart >= sunday(day) && h('span', { className: 'hint' }, 'לוחצים או גוררים על כמה שיעורים'),
+      nextFree(),
       weekStart !== firstWeek() && h('button', { className: 'today-btn', onclick: () => showWeek(firstWeek(), weekStart > firstWeek() ? 'fromprev' : 'fromnext') }, 'חזרה להיום'),
       h('button', { className: 'arrow', 'aria-label': 'שבוע קודם', 'data-focus': 'prev', onclick: () => showWeek(addDays(weekStart, -7), 'fromprev') }, '→'),
       h('button', { className: 'arrow', 'aria-label': 'שבוע הבא', 'data-focus': 'next', onclick: () => showWeek(addDays(weekStart, 7), 'fromnext') }, '←')),
@@ -238,93 +225,115 @@ function weekPart() {
 }
 
 /* ---------- taking the cart ---------- */
-// With a mouse, pressing and dragging picks (or drops) every free lesson on the way.
-let drag = null, dragged = '';
+// A click on a free lesson asks to confirm, right there. More clicks, or dragging with a mouse, add lessons.
+let drag = null, dragged = false;
 const under = e => e.target.closest?.('[data-pick]')?.dataset.pick;
+function pick(id, add = !picked.has(id)) {
+  add ? picked.add(id) : picked.delete(id);
+  if (editor && !editor.fresh) closeEditor();
+  draw();
+}
+const ask = () => picked.size ? openEditor([...picked].sort().map(lesson => ({ lesson })), true, editor?.answers()) : closeEditor();
 document.addEventListener('pointerdown', e => {
-  const id = under(e); dragged = '';
+  dragged = false;
+  const id = under(e);
+  if (!id && !e.target.closest?.('#bubble')) closeEditor();
   if (!id || e.pointerType !== 'mouse' || e.button) return;
-  drag = { adding: !picked.has(id) }; dragged = id; pick(id);
+  dragged = true; drag = { add: !picked.has(id) }; pick(id, drag.add);
 });
 document.addEventListener('pointerover', e => {
   const id = drag && under(e);
-  if (id && picked.has(id) !== drag.adding) { dragged = id; pick(id); }
+  if (id && picked.has(id) !== drag.add) pick(id, drag.add);
 });
-for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { drag = null; });
-function pick(id) {
-  picked.has(id) ? picked.delete(id) : picked.add(id);
-  trayError = ''; $('toast').hidden = true;
-  if (!picked.size) resetTray();
-  draw();
-}
-function resetTray() { picked.clear(); amount = Infinity; sliding = false; note = ''; trayError = ''; }
-function pickedText() {
+document.addEventListener('pointerup', () => { if (drag) { drag = null; ask(); } });
+document.addEventListener('pointercancel', () => { if (drag) { drag = null; ask(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeEditor(true); });
+
+function lessonsText(items) {
   const byDay = {};
-  for (const id of [...picked].sort()) (byDay[id.slice(0, 10)] ||= []).push(+id.slice(-1) + 1);
+  for (const { lesson } of items) (byDay[lesson.slice(0, 10)] ||= []).push(+lesson.slice(-1) + 1);
   return Object.entries(byDay).map(([d, s]) => `${dayText(d)}, ${s.length > 1 ? 'שיעורים' : 'שיעור'} ${s.join(', ')}`).join(' · ');
 }
-function drawTray() {
-  // Someone may have taken a picked lesson while this was open.
-  for (const id of [...picked]) if (hasCart(at(id)) || isPast(id.slice(0, 10), +id.slice(-1))) { picked.delete(id); trayError = 'שיעור שבחרת נתפס הרגע, אז הורדנו אותו'; }
-  if (!picked.size) { if (trayError) toast(trayError); resetTray(); $('tray').querySelector('.tray:not(.leave)')?.remove(); return; }
-  if (sliding) return;
-  const open = openNumbers(), shared = isShared(), total = Math.min(amount, open.length), all = () => !shared && amount >= open.length;
-  const words = () => saving ? 'רגע…' : all() ? 'לקחת את כל העגלה' : `לקחת ${count(Math.min(amount, open.length))}`;
-  const label = () => all() ? 'כל העגלה' : count(Math.min(amount, open.length));
-  const go = h('button', { className: 'btn go', disabled: saving || (shared && !open.length), 'data-focus': 'take', onclick: take }, words());
-  const big = h('output', { className: 'big' }, label());
-  const mini = h('div', { className: 'mini', 'aria-hidden': 'true' }, open.map((_, i) => h('i', { className: i < total ? 'in' : '' })));
-  const slider = h('input', { type: 'range', min: 1, max: open.length, value: total, 'aria-label': 'כמה מחשבים', 'data-focus': 'amount',
-    onpointerdown: () => { sliding = true; }, onpointerup: () => { sliding = false; }, onpointercancel: () => { sliding = false; },
-    oninput: e => {  // updates in place so dragging stays smooth
-      amount = +e.target.value === open.length ? Infinity : +e.target.value;
-      big.textContent = label(); go.textContent = words(); slider.setAttribute('aria-valuetext', label());
-      [...mini.children].forEach((el, i) => el.classList.toggle('in', i < e.target.value));
-    } });
-  const before = $('tray').querySelector('.tray:not(.leave)');
-  $('tray').replaceChildren(h('div', { className: 'tray', role: 'region', 'aria-label': 'לקיחת מחשבים', style: before ? 'animation:none' : '' }, h('div', { className: 'wheels', 'aria-hidden': 'true' }, h('i'), h('i')), h('div', { className: 'tray-in' },
-    h('div', { className: 'picked' }, picked.size === 1 ? 'שיעור אחד' : `${picked.size} שיעורים`, h('small', {}, pickedText())),
-    open.length > 1 && h('div', { className: 'much' }, h('div', {}, big, mini), slider),
-    h('input', { className: 'note', placeholder: 'לאיזו כיתה? לא חובה', 'aria-label': 'הערה', maxLength: 200, value: note, 'data-focus': 'note',
-      oninput: e => { note = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') take(); } }),
-    go, h('button', { className: 'quiet', onclick: () => { resetTray(); draw(); } }, 'ביטול'),
-    shared && h('p', { className: 'share' }, `חלק מהמחשבים כבר נלקחו. נשארו ${open.length} לכל השיעורים שבחרת.`),
-    trayError && h('p', { className: 'problem', role: 'alert' }, trayError))));
-}
-const isShared = () => [...picked].some(id => at(id).length);
-function openNumbers() {
-  const taken = new Set([...picked].flatMap(id => at(id).flatMap(b => b.ids)));
-  return usable().map(c => c.number).filter(n => !taken.has(n));
-}
-async function take() {
-  if (saving) return;
-  sliding = false;
-  const open = openNumbers(), whole = !isShared() && amount >= open.length;
-  if (!whole && !open.length) return;
-  saving = true; trayError = ''; draw();
-  const booking = { uid: user.uid, name: user.name, notes: note.trim(), ids: whole ? [CART] : open.slice(0, amount) };
-  const ids = [...picked], done = [];
-  const results = await Promise.allSettled(ids.map(id => { const key = newKey(); return change(id, key, booking).then(() => done.push([id, key])); }));
-  saving = false;
-  const failed = ids.filter((_, i) => results[i].status === 'rejected');
-  if (failed.length) {
-    picked = new Set(failed);
-    trayError = (done.length ? `${done.length} נשמרו, אבל לא הכול. ` : 'לא נשמר. ') + explain(results.find(r => r.status === 'rejected').reason);
-  } else {
-    const where = pickedText();
-    leave(); resetTray();
-    toast(`יש! ${where}`, 'ביטול', () => Promise.all(done.map(([id, key]) => change(id, key))));
-  }
+// The bubble beside the lesson: fresh ones are taken from it, and your own are changed or freed.
+function openEditor(items, fresh, text = items[0].notes || '') {
+  const moved = editor && editor.fresh && fresh;
+  if (!moved) closeEditor();
+  const error = h('p', { className: 'problem', role: 'alert' });
+  const note = h('input', { className: 'note', placeholder: 'לאיזו כיתה? לא חובה', 'aria-label': 'הערה', maxLength: 200, value: text, onkeydown: e => { if (e.key === 'Enter') go.click(); } });
+  const save = async () => {
+    go.disabled = me.busy = true; error.textContent = '';
+    const wanted = items.map(i => ({ ...i, key: i.key || newKey(), booking: { uid: user.uid, name: user.name, notes: note.value.trim(), ids: [CART] } }));
+    const results = await Promise.allSettled(wanted.map(i => change(i.lesson, i.key, i.booking, !fresh)));
+    me.busy = false;
+    const done = wanted.filter((_, i) => results[i].status === 'fulfilled'), failed = results.find(r => r.status === 'rejected');
+    if (fresh) for (const i of done) picked.delete(i.lesson);
+    if (failed) {
+      const why = (done.length ? 'חלק מהשיעורים לא נשמרו. ' : '') + explain(failed.reason);
+      if (editor !== me) return toast(why);
+      if (done.length) { closeEditor(); return toast(why); }
+      error.textContent = why; go.disabled = false; return placeEditor();
+    }
+    if (editor === me) closeEditor();
+    draw();
+    toast(fresh ? `יש! ${lessonsText(items)}` : 'עודכן', fresh && 'ביטול', () => Promise.all(done.map(i => change(i.lesson, i.key))));
+  };
+  const free = async e => {
+    e.target.disabled = true;
+    try {
+      await Promise.all(items.map(i => change(i.lesson, i.key))); closeEditor();
+      toast('השיעור התפנה', 'החזרה', () => Promise.all(items.map(b => change(b.lesson, newKey(), { uid: user.uid, name: user.name, notes: b.notes, ids: b.ids }))));
+    } catch (err) { error.textContent = explain(err); e.target.disabled = false; }
+  };
+  const go = h('button', { className: 'btn go', onclick: save }, fresh ? 'לוקחים!' : 'שמירה');
+  const box = h('div', { className: 'bubble', role: 'dialog', tabIndex: -1, 'aria-label': lessonsText(items), style: moved ? 'animation:none' : '' },
+    h('b', { className: 'title' }, lessonsText(items)),
+    h('p', { className: 'say' }, fresh ? 'כל עגלת המחשבים תהיה אצלך.' : 'העגלה שמורה לך.'),
+    note, error,
+    h('div', { className: 'ends' }, go, fresh ? h('button', { className: 'quiet', onclick: () => closeEditor(true) }, 'לא עכשיו') : h('button', { className: 'quiet red', onclick: free }, 'לבטל את ההזמנה')));
+  const me = editor = { items, fresh, box, week: weekStart, answers: () => note.value };
+  $('bubble').replaceChildren(box);
   draw();
+  if (editor === me) { box.focus({ preventScroll: true }); box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
 }
-// The cart that was just loaded drives off the screen.
-function leave() {
-  const el = $('tray').querySelector('.tray');
-  if (!el) return;
-  el.style.animation = ''; el.classList.add('leave'); el.inert = true;
-  el.addEventListener('animationend', e => { if (e.target === el) el.remove(); });
-  setTimeout(() => el.remove(), 2000);
+function closeEditor(back) {
+  if (!editor) return;
+  const { items, fresh } = editor;
+  editor = null; $('bubble').replaceChildren();
+  if (fresh) { picked.clear(); draw(); }
+  document.querySelectorAll('.editing').forEach(el => el.classList.remove('editing'));
+  if (back) document.querySelector(`[data-focus="${items[0].key || items[0].lesson}"]`)?.focus({ preventScroll: true });
 }
+// Keeps the bubble by its lesson, and up to date when someone takes the lesson meanwhile.
+function placeEditor() {
+  if (!editor || editor.busy) return;
+  const { items, fresh, box } = editor;
+  if (fresh) {
+    const left = items.filter(i => !at(i.lesson).length && !isPast(i.lesson.slice(0, 10), +i.lesson.slice(-1)));
+    if (left.length < items.length) {
+      toast('שיעור שבחרת נתפס הרגע, אז הורדנו אותו');
+      picked = new Set(left.map(i => i.lesson)); return ask();
+    }
+  } else if (!items.every(i => at(i.lesson).some(b => b.key === i.key))) return closeEditor();
+  const cell = document.querySelector(`[data-cell="${items.at(-1).lesson}"]`), r = cell?.getBoundingClientRect();
+  if (!r?.width) { if (editor.week !== weekStart || innerWidth <= 760) closeEditor(); return; }
+  for (const i of items) document.querySelector(`[data-focus="${i.key}"]`)?.classList.add('editing');
+  const w = box.offsetWidth, tall = box.offsetHeight, room = document.documentElement.clientWidth;
+  const fit = (v, max) => Math.max(10, Math.min(v, max - 10));
+  let left = r.left - w - 14, top = fit(r.top + r.height / 2 - tall / 2, innerHeight - tall), turn = 45;  // beside the lesson
+  if (left < 10) { left = r.right + 14; turn = 225; }
+  if (left + w > room - 10) {  // no room on a phone: above it or under it
+    left = fit(r.left + (r.width - w) / 2, room - w);
+    const above = r.bottom + 14 + tall > innerHeight && r.top - tall - 14 > 0;
+    top = above ? r.top - tall - 14 : r.bottom + 14; turn = above ? 135 : -45;
+  }
+  const side = turn === 45 || turn === 225, within = (v, max) => Math.max(26, Math.min(v, max - 32));
+  // The pointer sits on the edge that faces the lesson.
+  box.style.setProperty('--x', `${side ? (turn === 45 ? w - 6 : 0) : within(r.left + r.width / 2 - left, w)}px`);
+  box.style.setProperty('--y', `${side ? within(r.top + r.height / 2 - top, tall) : turn === 135 ? tall - 6 : 0}px`);
+  box.style.setProperty('--turn', `${turn}deg`);
+  box.style.left = `${left + scrollX}px`; box.style.top = `${top + scrollY}px`;
+}
+addEventListener('resize', placeEditor);
 
 /* ---------- where the computers are ---------- */
 const stateOf = c => c.status === 'not-usable' ? 'broken' : c.status === 'maintenance' ? 'lost' : !c.location || c.location === 'עגלה' ? 'home' : 'away';
@@ -440,16 +449,16 @@ function draw() {
   if (!user) return;
   // Redrawing keeps the keyboard focus, and anything being typed, where it was.
   mixColors();
-  const active = document.activeElement, focus = active?.dataset?.focus, caret = active?.selectionStart;
+  const active = document.activeElement, focus = active?.dataset?.focus;
   const typing = active?.closest?.('.admin') && active.tagName === 'INPUT';
   if (!typing) $('main').replaceChildren(h('div', { className: 'page' },
-    h('header', { className: 'hall' }, h('div', { className: 'wrap' },
-      h('div', { className: 'top' }, h('b', {}, 'עגלת המחשבים'), h('span', {}, `${user.name} `, h('button', { className: 'quiet', onclick: () => fb.signOut(auth) }, 'יציאה'))), nowPart())),
-    h('div', { className: 'wrap' }, mineLine(), weekPart(), cartPart(), user.admin && adminPart())));
-  drawTray();
+    h('div', { className: 'wrap' },
+      h('header', { className: 'top' }, h('b', { className: 'brand' }, 'עגלת המחשבים'), nowPart(), h('span', { className: 'me' }, `${user.name} `, h('button', { className: 'quiet', onclick: () => fb.signOut(auth) }, 'יציאה'))),
+      weekPart(), mineLine(), cartPart(), user.admin && adminPart())));
+  placeEditor();
   if (focus && document.activeElement !== active) {
     const el = document.querySelector(`[data-focus="${CSS.escape(focus)}"]`);
-    el?.focus({ preventScroll: true }); if (focus === 'note' && caret != null) el?.setSelectionRange(caret, caret);
+    el?.focus({ preventScroll: true });
   }
 }
 async function login(e) {
@@ -464,7 +473,7 @@ async function login(e) {
   } finally { button.disabled = false; }
 }
 function door() {
-  $('tray').replaceChildren(); if ($('dialog').open) close();
+  if ($('dialog').open) close();
   $('main').replaceChildren(h('div', { className: 'door' }, h('div', { className: 'words' },
     h('h1', {}, 'מי לוקח את העגלה?'), h('p', {}, 'כאן רואים אצל מי המחשבים, ולוקחים אותם לשיעור. כל הקודם זוכה.'),
     h('button', { className: 'btn go', onclick: login }, 'כניסה עם Google'), h('p', { id: 'loginError', className: 'problem', role: 'alert', style: 'margin:12px 0 0' })),
@@ -480,7 +489,7 @@ async function start() {
   try { await connect(); } catch { return problem('לא הצלחנו לטעון את האתר. כדאי לבדוק את האינטרנט ולרענן'); }
   fb.onAuthStateChanged(auth, async account => {
     stops.forEach(stop => stop()); stopWeek?.(); stops = []; stopWeek = null;
-    user = null; computers = []; computersReady = false; week = {}; upcoming = {}; tally = null; adminOpen = false; resetTray();
+    user = null; computers = []; computersReady = false; week = {}; upcoming = {}; tally = null; adminOpen = false; editor = null; picked.clear(); $('bubble').replaceChildren();
     if (!account) return door();
     try {
       const admin = await fb.getDoc(fb.doc(db, 'admin', 'check')).then(() => true, err => { if (err.code === 'permission-denied') return false; throw err; });
