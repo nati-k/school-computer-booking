@@ -1,0 +1,12 @@
+# Private: teacher names, computer list, admin address
+*.xlsx
+computers.json
+.env
+firestore.rules
+firebase.json
+
+node_modules/
+*-debug.log
+.firebase/
+.DS_Store
+tests/firestore.rules

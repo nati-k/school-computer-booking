@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>הזמנת מחשבים</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='85'>💻</text></svg>">
+<style>
+:root { --ink:#17252b; --soft:#586a72; --line:#d5dfe2; --bg:#f1f5f6; --card:#fff; --main:#0b6672; --main-dark:#084e57;
+  --mine:#d3eef0; --taken:#e9edef; --bad:#a92b2b; --bad-bg:#fbe9e7; --warn-bg:#fdf1d3; --warn:#6e4d00; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Segoe UI",Arial,"Arial Hebrew",sans-serif; }
+[hidden] { display:none !important; }
+button,input,select { font:inherit; color:inherit; }
+button { cursor:pointer; }
+button:disabled { cursor:default; opacity:.55; }
+:focus-visible { outline:3px solid #f0a92e; outline-offset:2px; }
+h1 { font-size:1.25rem; margin:0; } h2 { font-size:1.2rem; margin:0; } h3 { font-size:1rem; margin:0 0 10px; }
+p { margin:0 0 12px; }
+header { background:var(--main-dark); color:#fff; }
+.bar { max-width:1160px; margin:auto; padding:12px 20px; display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; }
+nav { display:flex; gap:4px; flex-wrap:wrap; }
+nav button,.link { background:none; border:0; color:inherit; padding:6px 12px; border-radius:6px; }
+nav button[aria-current=page] { background:#fff; color:var(--main-dark); font-weight:600; }
+.who { margin-inline-start:auto; display:flex; align-items:center; gap:8px; }
+.link { text-decoration:underline; }
+main { max-width:1160px; margin:auto; padding:20px; }
+.notice { background:var(--warn-bg); color:var(--warn); padding:8px 20px; text-align:center; }
+.row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:16px; }
+.btn { background:var(--card); border:1px solid #9fb0b6; border-radius:7px; padding:8px 14px; }
+.btn:hover:not(:disabled) { border-color:var(--main); }
+.primary { background:var(--main); border-color:var(--main); color:#fff; } .primary:hover:not(:disabled) { background:var(--main-dark); }
+.danger { color:var(--bad); }
+.panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px; margin-bottom:16px; }
+.narrow { max-width:430px; margin:8vh auto; }
+.soft { color:var(--soft); } .small { font-size:.875rem; }
+.error { background:var(--bad-bg); color:var(--bad); padding:8px 12px; border-radius:6px; }
+.error:empty { display:none; }
+label { display:block; margin-bottom:14px; } label.check { display:flex; gap:8px; align-items:center; }
+input:not([type=checkbox]):not([type=file]),select { display:block; width:100%; margin-top:4px; padding:8px 10px; border:1px solid #9fb0b6; border-radius:7px; background:#fff; }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; background:var(--card); }
+th,td { border:1px solid var(--line); padding:8px 10px; text-align:start; vertical-align:middle; }
+th { font-weight:600; background:#f8fafb; }
+td select { margin:0; min-width:120px; }
+.week { table-layout:fixed; } .week th { text-align:center; } .week td { padding:4px; height:62px; vertical-align:top; }
+.week th.today { background:var(--main); color:#fff; }
+.week .hour { width:112px; } .hour span { display:block; font-weight:400; font-size:.85rem; direction:ltr; }
+.slot { width:100%; min-height:54px; border:1px dashed transparent; border-radius:6px; background:none; padding:4px; color:var(--main); }
+.slot:hover { background:#eaf5f6; border-color:var(--main); }
+.booked { display:block; width:100%; text-align:start; border:0; border-radius:6px; background:var(--taken); padding:5px 8px; margin-bottom:3px; overflow-wrap:anywhere; }
+.booked.mine { background:var(--mine); box-shadow:inset -4px 0 var(--main); }
+.booked b { display:block; } .booked small { color:var(--soft); display:block; }
+.more { min-height:0; font-size:.85rem; } .past { opacity:.6; }
+.days { display:none; }
+dialog { border:0; border-radius:12px; padding:22px; width:min(430px,calc(100vw - 32px)); color:inherit; }
+dialog::backdrop { background:#0b1c2199; }
+.toast { position:fixed; bottom:20px; inset-inline:16px; margin:auto; width:fit-content; max-width:calc(100% - 32px); background:var(--ink); color:#fff; padding:10px 18px; border-radius:8px; }
+.figures { display:flex; flex-wrap:wrap; gap:8px 32px; margin-bottom:20px; } .figures b { font-size:1.6rem; display:block; line-height:1.2; }
+.count { display:grid; grid-template-columns:minmax(90px,170px) 1fr 40px; gap:10px; align-items:center; margin-bottom:5px; }
+.count i { height:12px; background:var(--main); border-radius:3px; display:block; min-width:1px; }
+@media (max-width:760px) {
+  main { padding:14px; } .who { margin-inline-start:0; }
+  .days { display:flex; gap:4px; margin-bottom:12px; }
+  .days button { flex:1; padding:6px 0; border:1px solid var(--line); border-radius:7px; background:#fff; font-size:.875rem; min-width:0; }
+  .days button[aria-pressed=true] { background:var(--main); color:#fff; }
+  .week [data-day] { display:none; } .week [data-day].shown { display:table-cell; }
+}
+</style>
+</head>
+<body>
+<header><div class="bar"><h1>הזמנת מחשבים</h1><nav id="nav" aria-label="ראשי"></nav><div id="who" class="who"></div></div></header>
+<main id="main"><p>טוען…</p></main>
+<dialog id="dialog"></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script type="module">
+import settings from './config.js';
+const $ = id => document.getElementById(id);
+const STATUS = { active: 'פעיל', maintenance: 'בבדיקה', 'not-usable': 'לא תקין' };
+const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי'];
+const SLOTS = ['8:00-8:50', '8:50-9:40', '10:10-10:55', '10:55-11:40', '12:00-12:45', '12:45-13:30'];
+const CART = 'cart', CART_NAME = 'עגלת המחשבים', GROUPS = ['cart', 'items', 'extra'];
+let user, view = 'week', adminTab = 'computers', weekStart, shownDay, renderId = 0;
+
+// Builds elements. Text is always inserted as text, so names can never run as code.
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el && !k.startsWith('aria')) el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...children.flat().filter(c => c != null && c !== false));
+  return el;
+}
+
+/* ---------- data ---------- */
+const FB = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-';
+let fb, auth, db;
+async function connect() {
+  const [app, a, f] = await Promise.all([import(FB + 'app.js'), import(FB + 'auth.js'), import(FB + 'firestore.js')]);
+  const { emulator, ...options } = settings;
+  fb = { ...a, ...f };
+  const instance = app.initializeApp(options);
+  auth = a.getAuth(instance); db = f.getFirestore(instance);
+  if (emulator) {  // only set by the automated tests
+    a.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    f.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  }
+}
+function explain(err) {
+  if (!err.code) return err.message;
+  if (err.code === 'permission-denied') return 'הפעולה לא אושרה. ייתכן שהלוח השתנה, או שאין לך הרשאה. רעננו ונסו שוב';
+  if (/unavailable|network/.test(err.code)) return 'אין חיבור לאינטרנט. בדקו את החיבור ונסו שוב';
+  return `משהו השתבש (${err.code}). נסו שוב`;
+}
+const rows = snapshot => snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
+const getComputers = async () => rows(await fb.getDocs(fb.collection(db, 'computers')))
+  .sort((a, b) => a.number.localeCompare(b.number, 'he', { numeric: true }));
+
+async function getBookings(from, to) {
+  const { query, collection, where, getDocsFromServer } = fb;
+  const limits = [from && where('date', '>=', from), to && where('date', '<=', to)].filter(Boolean);
+  const slots = rows(await getDocsFromServer(query(collection(db, 'slots'), ...limits))).sort((a, b) => a.id < b.id ? -1 : 1);
+  return slots.flatMap(s => GROUPS.flatMap(group => Object.entries(s[group]).map(([key, b]) => {
+    const mine = b.uid === user.uid;
+    return { slotId: s.id, group, key, date: s.date, timeSlot: SLOTS[s.id.slice(-1)], teacherName: b.name,
+      computerName: b.item, notes: b.notes, mine, canCancel: user.admin || (mine && s.date >= today()) };
+  })));
+}
+// Reads and writes the lesson as one step, so a clash with someone else is always caught.
+function changeSlot(slotId, group, key, booking) {
+  const ref = fb.doc(db, 'slots', slotId);
+  return fb.runTransaction(db, async tx => {
+    const saved = (await tx.get(ref)).data() || { date: slotId.slice(0, 10), cart: {}, items: {}, extra: {} };
+    if (booking) {
+      const clash = saved[group][key] || (group === 'cart' && Object.values(saved.items)[0]) || (group === 'items' && saved.cart[CART]);
+      if (clash) throw new Error(`כבר תפוס: ${clash.item} אצל ${clash.name}`);
+      saved[group][key] = booking;
+    } else {
+      if (!saved[group][key]) throw new Error('ההזמנה כבר בוטלה');
+      delete saved[group][key];
+    }
+    tx.set(ref, { ...saved, change: { group, key } });
+  });
+}
+
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4500);
+}
+const attempt = fn => async e => {
+  const button = e?.currentTarget; if (button) button.disabled = true;
+  try { await fn(e); } catch (err) { toast(explain(err)); } finally { if (button) button.disabled = false; }
+};
+
+// Dates are handled as plain YYYY-MM-DD in UTC so time zones cannot shift the day.
+const toDate = s => new Date(s + 'T00:00:00Z');
+const iso = d => d.toISOString().slice(0, 10);
+const addDays = (s, n) => { const d = toDate(s); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+const today = () => { const d = new Date(); return iso(new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))); };
+const sunday = s => addDays(s, -toDate(s).getUTCDay());
+const short = s => { const d = toDate(s); return `${d.getUTCDate()}.${d.getUTCMonth() + 1}`; };
+const dayName = s => DAYS[toDate(s).getUTCDay()];
+const lesson = slot => `שיעור ${SLOTS.indexOf(slot) + 1}`;
+const ltr = text => h('bdi', { dir: 'ltr' }, text);
+
+function openDialog(title, content, submitText, onSubmit, submitClass = 'primary') {
+  const error = h('p', { className: 'error', role: 'alert' });
+  const submit = h('button', { className: 'btn ' + submitClass }, submitText);
+  const form = h('form', { onsubmit: async e => {
+    e.preventDefault(); submit.disabled = true; error.textContent = '';
+    try { await onSubmit(new FormData(form)); $('dialog').close(); render(); }
+    catch (err) { error.textContent = explain(err); } finally { submit.disabled = false; }
+  } }, h('h2', { id: 'dialogTitle' }, title), h('div', { style: 'margin:14px 0' }, content), error,
+  h('div', { className: 'row', style: 'margin:0' }, submit,
+    h('button', { type: 'button', className: 'btn', onclick: () => $('dialog').close() }, 'חזרה')));
+  $('dialog').setAttribute('aria-labelledby', 'dialogTitle');
+  $('dialog').replaceChildren(form); $('dialog').showModal();
+}
+
+/* ---------- login ---------- */
+async function login() {
+  if (!auth) throw new Error('הכניסה עדיין נטענת. נסו שוב בעוד רגע');
+  const provider = new fb.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try { await fb.signInWithPopup(auth, provider); }
+  catch (err) {
+    if (/popup-closed|cancelled-popup/.test(err.code)) return;
+    if (/popup-blocked/.test(err.code)) throw new Error('הדפדפן חסם את חלון הכניסה. אפשרו חלונות קופצים ונסו שוב');
+    throw err;
+  }
+}
+async function loadUser(account) {
+  if (!account) return null;
+  const admin = await fb.getDoc(fb.doc(db, 'admin', 'check')).then(() => true, err => {
+    if (err.code === 'permission-denied') return false; throw err; });
+  return { uid: account.uid, name: account.displayName || account.email, admin };
+}
+const logout = () => fb.signOut(auth);
+const loginView = () => h('div', { className: 'panel narrow' }, h('h2', { style: 'margin-bottom:8px' }, 'כניסה למערכת'),
+  h('p', {}, 'היכנסו עם חשבון Google כדי לראות את הלוח ולהזמין.'),
+  h('button', { className: 'btn primary', onclick: attempt(login) }, 'כניסה עם Google'));
+
+/* ---------- week ---------- */
+async function weekView() {
+  const days = DAYS.map((_, i) => addDays(weekStart, i));
+  if (!days.includes(shownDay)) shownDay = days.includes(today()) ? today() : days[0];
+  const [reservations, computers] = await Promise.all([getBookings(days[0], days[5]), getComputers()]);
+  const go = to => () => { weekStart = to; render(); };
+  const cls = d => d === shownDay ? 'shown' : '';
+
+  const cell = (date, slot) => {
+    const here = reservations.filter(r => r.date === date && r.timeSlot === slot);
+    const td = h('td', { className: cls(date) + (date < today() ? ' past' : ''), 'data-day': date });
+    for (const r of here) td.append(h(r.canCancel ? 'button' : 'div', {
+      className: 'booked' + (r.mine ? ' mine' : ''), onclick: r.canCancel && (() => cancelDialog(r)),
+      title: r.canCancel ? 'לחצו לביטול' : null },
+      h('b', {}, r.teacherName), r.group !== 'cart' && h('small', {}, r.computerName), r.notes && h('small', {}, r.notes)));
+    if (date >= today()) {
+      const free = freeItems(here, computers);
+      if (free.length) td.append(h('button', { className: 'slot' + (here.length ? ' more' : ''),
+        'aria-label': `הזמנה ליום ${dayName(date)} ${short(date)}, ${lesson(slot)}`,
+        onclick: () => bookDialog(date, slot, free) }, here.length ? 'מחשב נוסף' : 'פנוי'));
+    }
+    return td;
+  };
+  return h('section', {},
+    h('div', { className: 'row' }, h('h2', {}, 'שבוע ', ltr(`${short(days[0])} – ${short(days[5])}`)),
+      h('button', { className: 'btn', onclick: go(addDays(weekStart, -7)) }, 'שבוע קודם'),
+      h('button', { className: 'btn', disabled: weekStart === sunday(today()), onclick: go(sunday(today())) }, 'השבוע'),
+      h('button', { className: 'btn', onclick: go(addDays(weekStart, 7)) }, 'שבוע הבא')),
+    h('div', { className: 'days' }, days.map(d => h('button', { 'aria-pressed': String(d === shownDay),
+      onclick: () => { shownDay = d; render(); } }, dayName(d), h('br'), short(d)))),
+    h('table', { className: 'week' },
+      h('thead', {}, h('tr', {}, h('th', { className: 'hour' }, 'שעה'), days.map(d =>
+        h('th', { className: cls(d) + (d === today() ? ' today' : ''), 'data-day': d }, `${dayName(d)} ${short(d)}`)))),
+      h('tbody', {}, SLOTS.map(slot => h('tr', {},
+        h('th', { className: 'hour' }, lesson(slot), h('span', {}, slot)), days.map(d => cell(d, slot)))))));
+}
+function freeItems(here, computers) {
+  const taken = new Set(here.map(r => r.key));
+  const cartTaken = taken.has(CART), itemTaken = here.some(r => r.group === 'items');
+  return [...(cartTaken || itemTaken ? [] : [{ group: 'cart', key: CART, item: CART_NAME, label: 'כל עגלת המחשבים' }]),
+    ...computers.filter(c => c.status === 'active' && !taken.has(c.id) && !(cartTaken && c.inCart)).map(c => ({
+      group: c.inCart ? 'items' : 'extra', key: c.id, item: c.name, label: c.name + (c.location ? ` (${c.location})` : '') }))];
+}
+function bookDialog(date, slot, free) {
+  openDialog('הזמנת מחשבים', [
+    h('p', {}, `יום ${dayName(date)} ${short(date)}, ${lesson(slot)} `, ltr(slot)),
+    h('label', {}, 'מה להזמין?', h('select', { name: 'computer' }, free.map((f, i) => h('option', { value: i }, f.label)))),
+    h('label', {}, 'הערה (לא חובה)', h('input', { name: 'notes', maxLength: 200, placeholder: 'למשל: כיתה ו׳, אנגלית' }))],
+  'הזמנה', async f => {
+    const { group, key, item } = free[f.get('computer')];
+    await changeSlot(`${date}_${SLOTS.indexOf(slot)}`, group, key, { uid: user.uid, name: user.name, item, notes: f.get('notes').trim() });
+    toast(`הוזמן: ${item}, יום ${dayName(date)} ${short(date)}, ${lesson(slot)}`);
+  });
+}
+function cancelDialog(r) {
+  openDialog('לבטל את ההזמנה?', h('p', {}, `${r.computerName}, ${r.teacherName}, יום ${dayName(r.date)} ${short(r.date)}, ${lesson(r.timeSlot)}`),
+    'ביטול ההזמנה', async () => { await changeSlot(r.slotId, r.group, r.key); toast('ההזמנה בוטלה'); }, 'danger');
+}
+
+/* ---------- lists ---------- */
+function bookingTable(rows, empty) {
+  if (!rows.length) return h('p', { className: 'soft' }, empty);
+  return h('div', { className: 'scroll' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['תאריך', 'שיעור', 'מורה', 'מה הוזמן', 'הערה', ''].map(t => h('th', {}, t)))),
+    h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, `${dayName(r.date)} ${short(r.date)}.${r.date.slice(0, 4)}`),
+      h('td', {}, lesson(r.timeSlot)), h('td', {}, r.teacherName), h('td', {}, r.computerName), h('td', {}, r.notes || ''),
+      h('td', {}, r.canCancel && h('button', { className: 'btn danger', onclick: () => cancelDialog(r) }, 'ביטול')))))));
+}
+async function mineView() {
+  const reservations = (await getBookings(today())).filter(r => r.mine);
+  return h('section', { className: 'panel' }, h('h2', { style: 'margin-bottom:14px' }, 'ההזמנות שלי'),
+    bookingTable(reservations, 'אין לך הזמנות קרובות. אפשר להזמין דרך הלוח השבועי.'));
+}
+
+/* ---------- admin ---------- */
+const ADMIN = { computers: ['מחשבים', computersTab], reservations: ['כל ההזמנות', reservationsTab],
+  stats: ['סיכום', statsTab] };
+async function adminView() {
+  return h('section', {}, h('div', { className: 'row' }, Object.entries(ADMIN).map(([key, [name]]) =>
+    h('button', { className: 'btn' + (key === adminTab ? ' primary' : ''), 'aria-pressed': String(key === adminTab),
+      onclick: () => { adminTab = key; render(); } }, name))), h('div', { className: 'panel' }, await ADMIN[adminTab][1]()));
+}
+async function computersTab() {
+  const computers = await getComputers();
+  return [h('div', { className: 'row' }, h('h2', {}, `מחשבים (${computers.length})`),
+    h('button', { className: 'btn primary', onclick: () => computerDialog() }, 'הוספת מחשב')),
+  computers.length ? h('div', { className: 'scroll' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['מספר', 'שם', 'מיקום', 'מצב', 'הערה', ''].map(t => h('th', {}, t)))),
+    h('tbody', {}, computers.map(c => h('tr', {}, h('td', {}, c.number), h('td', {}, c.name), h('td', {}, c.location || ''),
+      h('td', {}, h('select', { 'aria-label': `מצב ${c.name}`, onchange: attempt(async e => {
+        await fb.updateDoc(fb.doc(db, 'computers', c.id), { status: e.target.value }).finally(render); toast('המצב עודכן'); }) },
+      Object.entries(STATUS).map(([v, t]) => h('option', { value: v, selected: v === c.status }, t)))),
+      h('td', {}, c.notes || ''), h('td', {}, h('button', { className: 'btn', onclick: () => computerDialog(c) }, 'עריכה'), ' ',
+        h('button', { className: 'btn danger', onclick: () => openDialog(`למחוק את ${c.name}?`, h('p', {}, 'המחשב יוסר מהרשימה.'), 'מחיקה',
+          () => deleteComputer(c), 'danger') }, 'מחיקה'))))))) : h('div', {}, h('p', { className: 'soft' }, 'אין עדיין מחשבים. הוסיפו מחשב, או טענו את הקובץ computers.json.'),
+    h('input', { type: 'file', accept: '.json', 'aria-label': 'קובץ מחשבים', onchange: attempt(async e => {
+      let list;
+      try { list = JSON.parse(await e.target.files[0].text()); } catch { throw new Error('לא ניתן לקרוא את הקובץ'); }
+      const batch = fb.writeBatch(db);
+      for (const c of list) batch.set(fb.doc(fb.collection(db, 'computers')), c);
+      await batch.commit(); toast(`נוספו ${list.length} מחשבים`); render();
+    }) }))];
+}
+async function deleteComputer(c) {
+  if ((await getBookings(today())).some(r => r.key === c.id)) throw new Error('יש למחשב הזמנות עתידיות. יש לבטל אותן קודם');
+  await fb.deleteDoc(fb.doc(db, 'computers', c.id));
+}
+async function saveComputer(c, values) {
+  if ((await getComputers()).some(x => x.number === values.number && x.id !== c?.id)) throw new Error(`כבר קיים מחשב מספר ${values.number}`);
+  await (c ? fb.setDoc(fb.doc(db, 'computers', c.id), values) : fb.addDoc(fb.collection(db, 'computers'), values));
+}
+function computerDialog(c) {
+  const field = (name, label, required) => h('label', {}, label, h('input', { name, value: c?.[name] || '', required, maxLength: name === 'number' ? 30 : 80 }));
+  openDialog(c ? 'עריכת מחשב' : 'הוספת מחשב', [field('number', 'מספר', true), field('name', 'שם', true), field('location', 'מיקום'),
+    h('label', {}, 'מצב', h('select', { name: 'status' }, Object.entries(STATUS).map(([v, t]) => h('option', { value: v, selected: v === c?.status }, t)))),
+    field('notes', 'הערה'), h('label', { className: 'check' }, h('input', { type: 'checkbox', name: 'inCart', checked: c?.inCart !== false }), 'חלק מעגלת המחשבים')],
+  'שמירה', f => saveComputer(c, { ...Object.fromEntries(f), inCart: f.has('inCart') }));
+}
+async function reservationsTab() {
+  const reservations = await getBookings();
+  const upcoming = reservations.filter(r => r.date >= today()), past = reservations.filter(r => r.date < today()).reverse();
+  return [h('h2', { style: 'margin-bottom:14px' }, `הזמנות קרובות (${upcoming.length})`), bookingTable(upcoming, 'אין הזמנות קרובות.'),
+    h('details', { style: 'margin-top:20px' }, h('summary', {}, `הזמנות קודמות (${past.length})`), bookingTable(past, 'אין הזמנות קודמות.'))];
+}
+async function statsTab() {
+  const [all, computers] = await Promise.all([getBookings(), getComputers()]);
+  const tally = (keys, pick) => { const n = Object.fromEntries(keys.map(k => [k, 0])); all.forEach(r => n[pick(r)] = (n[pick(r)] || 0) + 1); return n; };
+  const s = { total: all.length, upcoming: all.filter(r => r.date >= today()).length, computers: computers.length,
+    activeComputers: computers.filter(c => c.status === 'active').length,
+    byDay: tally(DAYS, r => dayName(r.date)), bySlot: tally(SLOTS, r => r.timeSlot),
+    byTeacher: Object.fromEntries(Object.entries(tally([], r => r.teacherName)).sort((a, b) => b[1] - a[1])) };
+  const counts = (title, data, name = x => x) => { const top = Math.max(1, ...Object.values(data));
+    return h('div', { style: 'margin-bottom:24px' }, h('h3', {}, title), Object.entries(data).map(([k, n]) =>
+      h('div', { className: 'count' }, h('span', {}, name(k)), h('i', { style: `width:${n / top * 100}%` }), h('span', {}, String(n))))); };
+  return [h('h2', { style: 'margin-bottom:14px' }, 'סיכום'), h('div', { className: 'figures' }, [[s.total, 'הזמנות בסך הכול'], [s.upcoming, 'הזמנות קרובות'],
+    [`${s.activeComputers} / ${s.computers}`, 'מחשבים פעילים']].map(([n, t]) => h('div', {}, h('b', {}, ltr(String(n))), t))),
+  counts('לפי יום', s.byDay), counts('לפי שיעור', s.bySlot, lesson), counts('לפי מורה', s.byTeacher)];
+}
+/* ---------- page ---------- */
+const VIEWS = { week: ['לוח שבועי', weekView], mine: ['ההזמנות שלי', mineView], admin: ['ניהול', adminView] };
+async function render() {
+  const id = ++renderId;
+  if (view === 'admin' && !user?.admin) view = 'week';
+  $('nav').replaceChildren(...(user ? Object.entries(VIEWS).filter(([k]) => k !== 'admin' || user.admin).map(([k, [name]]) =>
+    h('button', { 'aria-current': k === view ? 'page' : null, onclick: () => { view = k; render(); } }, name)) : []));
+  $('who').replaceChildren(...(user ? [h('span', {}, user.name), h('button', { className: 'link', onclick: attempt(logout) }, 'יציאה')] : []));
+  let content;
+  try {
+    content = user ? await VIEWS[view][1]() : loginView();
+  } catch (err) {
+    if (!user) return;
+    content = h('div', { className: 'panel' }, h('p', { className: 'error' }, explain(err)), h('button', { className: 'btn', onclick: render }, 'ניסיון נוסף'));
+  }
+  if (id === renderId) $('main').replaceChildren(content);
+}
+const problem = text => $('main').replaceChildren(h('div', { className: 'panel narrow' }, h('p', { style: 'margin:0' }, text)));
+async function start() {
+  if (!settings) return problem('האתר בהקמה. הכניסה תיפתח בקרוב.');
+  weekStart = sunday(today());
+  if (toDate(today()).getUTCDay() === 6) weekStart = addDays(today(), 1);  // Saturday: show the coming week
+  try { await connect(); } catch { return problem('לא ניתן לטעון את המערכת. בדקו את החיבור לאינטרנט ורעננו את הדף.'); }
+  fb.onAuthStateChanged(auth, async account => {
+    try { user = await loadUser(account); view = 'week'; render(); } catch (err) { problem(explain(err)); }
+  });
+}
+// Coming back to the tab shows bookings others made meanwhile.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && user && !$('dialog').open) render(); });
+start();
+</script>
+</body>
+</html>

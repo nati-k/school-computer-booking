@@ -1,0 +1,13 @@
+{
+  "name": "school-computer-booking",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pretest": "sed \"s/__ADMINS__/'boss@example.com'/\" firestore.rules.template > tests/firestore.rules",
+    "test": "firebase emulators:exec --config firebase.test.json --project demo-school --only firestore 'node --test tests/'"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "firebase": "^10.14.1"
+  }
+}
