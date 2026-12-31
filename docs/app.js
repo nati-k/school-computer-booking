@@ -6,9 +6,11 @@ const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 
 const SLOTS = [['8:00', '8:50'], ['8:50', '9:40'], ['10:10', '10:55'], ['10:55', '11:40'], ['12:00', '12:45'], ['12:45', '13:30']];
 const AFTER_BREAK = [2, 4];
 const CART = 'cart';
+// The classes, until the admin saves a different list.
+const ROOMS = [...'אבגדהו'].flatMap(g => Array.from({ length: g === 'א' ? 4 : 3 }, (_, i) => g + (i + 1)));
 const COLORS = ['#ffa88c', '#95dba9', '#98caff', '#f9b0d2', '#cfe065', '#fbbd6a', '#86dfd9', '#d6bdf5', '#e6cfa3', '#b9c9d8'];
 
-// Builds elements. Text always goes in as text, so names and notes can never run as code.
+// Builds elements. Text always goes in as text, so names and places can never run as code.
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -63,7 +65,8 @@ function mixColors() {
 /* ---------- state and data ---------- */
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-';
 let fb, auth, db, user = null;
-let computers = [], computersReady = false, week = {}, upcoming = {};  // lesson id -> bookings
+let computers = [], computersReady = false, week = {}, upcoming = {}, rooms = ROOMS;  // lesson id -> bookings
+let people = [], blocked = {};  // for the admin only
 let weekStart, shownDay, slide = '', seen = null, weekReady = false, stops = [], stopWeek;
 let picked = new Set(), editor = null;  // lessons picked but not taken yet, and the open bubble
 
@@ -95,12 +98,15 @@ const lessons = snapshot => Object.fromEntries(snapshot.docs.map(d => [d.id, boo
 function listen() {
   const lost = err => { if (user) toast(explain(err)); };
   stops = [
+    fb.onSnapshot(fb.doc(db, 'settings', 'rooms'), s => { rooms = s.data()?.rooms || ROOMS; draw(); }, lost),
     user.admin && fb.onSnapshot(fb.collection(db, 'computers'), s => {
       computers = s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.number.localeCompare(b.number, 'he', { numeric: true }));
       if (s.empty && !s.metadata.fromCache) return fillFirstTime();
       computersReady = true; draw();
     }, lost),
     fb.onSnapshot(fb.query(fb.collection(db, 'lessons'), fb.where('date', '>=', today())), s => { upcoming = lessons(s); draw(); }, lost),
+    user.admin && fb.onSnapshot(fb.collection(db, 'people'), s => { people = s.docs.map(d => ({ ...d.data(), uid: d.id })); draw(); }, lost),
+    user.admin && fb.onSnapshot(fb.collection(db, 'blocked'), s => { blocked = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); draw(); }, lost),
   ].filter(Boolean);
   showWeek(firstWeek());
 }
@@ -115,6 +121,8 @@ function showWeek(start, direction = '') {
 }
 const at = id => week[id] || upcoming[id] || [];
 const count = n => n === 1 ? 'מחשב אחד' : `${n} מחשבים`;
+const roomText = room => /^[א-ת]׳?\d+$/.test(room) ? `כיתה ${room}` : room;
+const placeOf = b => b.room ? roomText(b.room) : b.notes || '';  // bookings from before classes were asked for have a note
 const whatText = b => b.ids[0] === CART ? 'כל העגלה' : count(b.ids.length);
 
 // Reads and writes the lesson in one step, so a clash with someone else is always caught.
@@ -164,13 +172,13 @@ function nowState() {
   if (on < 0 || weekday(day) === 6) return null;
   const holder = list(on)[0];
   if (!holder) return {};
-  const end = SLOTS.findIndex((_, i) => i >= on && list(i + 1)[0]?.uid !== holder.uid);
+  const end = SLOTS.findIndex((_, i) => i >= on && (list(i + 1)[0]?.uid !== holder.uid || placeOf(list(i + 1)[0]) !== placeOf(holder)));
   return { holder, until: SLOTS[end][1] };
 }
 function nowPart() {
   const now = nowState(), who = now?.holder;
   return now && h('span', { className: 'now' + (who ? '' : ' open') },
-    who ? ['העגלה עכשיו אצל ', h('b', { className: 'hand', style: `--c:${color(who.name)}` }, who.name), ` עד ${now.until}`]
+    who ? ['העגלה עכשיו אצל ', h('b', { className: 'hand', style: `--c:${color(who.name)}` }, who.name), who.room && ` ב${roomText(who.room)}`, ` עד ${now.until}`]
       : 'העגלה פנויה עכשיו');
 }
 // A shortcut to the nearest completely free lesson.
@@ -206,17 +214,17 @@ function weekPart() {
     const id = idOf(date, slot), list = week[id] || [], past = isPast(date, slot);
     return h('div', { className: 'cell' + cls(date) + (past ? ' past' : '') + (date === day ? ' now-day' : '') + (AFTER_BREAK.includes(slot) ? ' break' : ''), 'data-day': date, 'data-cell': id },
       list.map(b => h('button', { className: 'card hand' + joins(date, slot, b) + (b.mine ? ' mine' : '') + (!first && !seen.has(b.key) ? ' new' : ''), style: `--c:${color(b.name)}`,
-        'data-focus': b.key, onclick: () => b.mine && !past ? openEditor([b]) : bookingDialog(b) }, h('span', { className: 'who' }, b.name), b.mine && h('span', { className: 'yours' }, 'שלך'), b.ids[0] !== CART && h('small', {}, count(b.ids.length)), b.notes && h('small', {}, b.notes))),
+        'data-focus': b.key, onclick: () => b.mine && !past ? openEditor([b]) : bookingDialog(b) }, h('span', { className: 'who' }, b.name), b.mine && h('span', { className: 'yours' }, 'שלך'), b.ids[0] !== CART && h('small', {}, count(b.ids.length)), placeOf(b) && h('small', {}, placeOf(b)))),
       !past && !list.length && h('button', { className: 'free', style: `--c:${color(user.name)}`, 'data-focus': id,
         'aria-label': `יום ${DAYS[weekday(date)]} ${short(date)}, שיעור ${slot + 1}, פנוי`,
         'data-pick': id, 'aria-pressed': String(picked.has(id)), onclick: e => { if (!e.detail || !dragged) { pick(id); ask(); } } }, picked.has(id) ? h('span', { className: 'hand' }, user.name) : h('span', { className: 'plus', 'data-name': user.name }, '+')));
   };
   // Lessons in a row by the same teacher read as one block.
-  const same = (a, b) => a && b && a.uid === b.uid && a.ids[0] === CART && b.ids[0] === CART;
+  const same = (a, b) => a && b && a.uid === b.uid && placeOf(a) === placeOf(b);
   const joins = (date, slot, b) => {
     const near = i => i >= 0 && i < SLOTS.length ? (week[idOf(date, i)] || [])[0] : null;
-    return (!AFTER_BREAK.includes(slot) && same(b, near(slot - 1)) && !b.notes ? ' cont' : '')
-      + (!AFTER_BREAK.includes(slot + 1) && same(b, near(slot + 1)) && !near(slot + 1).notes ? ' more' : '');
+    return (!AFTER_BREAK.includes(slot) && same(b, near(slot - 1)) ? ' cont' : '')
+      + (!AFTER_BREAK.includes(slot + 1) && same(b, near(slot + 1)) ? ' more' : '');
   };
   const full = d => SLOTS.filter((_, i) => (week[idOf(d, i)] || []).length).length / 6 * 100;
   const sheet = h('div', { className: 'sheet ' + slide + (weekReady ? '' : ' loading') }, h('div', { className: 'corner' }),
@@ -277,14 +285,29 @@ function lessonsText(items) {
   return Object.entries(byDay).map(([d, s]) => `${dayText(d)}, ${s.length > 1 ? 'שיעורים' : 'שיעור'} ${s.join(', ')}`).join(' · ');
 }
 // The bubble beside the lesson: fresh ones are taken from it, and your own are changed or freed.
-function openEditor(items, fresh, text = items[0].notes || '') {
+function openEditor(items, fresh, room = items[0].room || '') {
   const moved = editor && editor.fresh && fresh;
   if (!moved) closeEditor();
   const error = h('p', { className: 'problem', role: 'alert' });
-  const note = h('input', { className: 'note', placeholder: 'לאיזו כיתה? לא חובה', 'aria-label': 'הערה', maxLength: 200, value: text, onkeydown: e => { if (e.key === 'Enter') go.click(); } });
+  // One column for each grade, and whatever is not a class under them.
+  const grades = {}, places = [];
+  for (const r of rooms) { const g = /^([א-ת]׳?)\d+$/.exec(r); g ? (grades[g[1]] ||= []).push(r) : places.push(r); }
+  let elsewhere = !!room && !rooms.includes(room);
+  const other = h('input', { className: 'note', placeholder: 'איפה? למשל: ספרייה', 'aria-label': 'מקום אחר', maxLength: 40, value: elsewhere ? room : '', hidden: !elsewhere,
+    oninput: () => { room = other.value.trim(); show(); }, onkeydown: e => { if (e.key === 'Enter') go.click(); } });
+  const choice = (text, value) => h('button', { className: 'room', 'data-room': value, onclick: () => {
+    elsewhere = value === '*'; other.hidden = !elsewhere; room = elsewhere ? other.value.trim() : value; show(); placeEditor(); if (elsewhere) other.focus({ preventScroll: true });
+  } }, text);
+  const list = h('div', { className: 'rooms', role: 'group', 'aria-label': 'לאיזו כיתה?' },
+    h('div', { className: 'grades' }, Object.values(grades).map(g => h('div', {}, g.map(r => choice(r, r))))),
+    h('div', { className: 'places-row' }, places.map(r => choice(r, r)), choice('מקום אחר', '*')));
+  const show = () => {
+    list.querySelectorAll('.room').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.room === (elsewhere ? '*' : room))));
+    go.disabled = !room;
+  };
   const save = async () => {
     go.disabled = me.busy = true; error.textContent = '';
-    const wanted = items.map(i => ({ ...i, key: i.key || newKey(), booking: { uid: user.uid, name: user.name, notes: note.value.trim(), ids: [CART] } }));
+    const wanted = items.map(i => ({ ...i, key: i.key || newKey(), booking: { uid: user.uid, name: user.name, room, ids: [CART] } }));
     const results = await Promise.allSettled(wanted.map(i => change(i.lesson, i.key, i.booking, !fresh)));
     me.busy = false;
     const done = wanted.filter((_, i) => results[i].status === 'fulfilled'), failed = results.find(r => r.status === 'rejected');
@@ -303,17 +326,17 @@ function openEditor(items, fresh, text = items[0].notes || '') {
     e.target.disabled = true;
     try {
       await Promise.all(items.map(i => change(i.lesson, i.key))); closeEditor();
-      toast('השיעור התפנה', 'החזרה', () => Promise.all(items.map(b => change(b.lesson, newKey(), { uid: user.uid, name: user.name, notes: b.notes, ids: b.ids }))));
+      toast('השיעור התפנה', items.every(b => b.room) && 'החזרה', () => Promise.all(items.map(b => change(b.lesson, newKey(), { uid: user.uid, name: user.name, room: b.room, ids: [CART] }))));
     } catch (err) { error.textContent = explain(err); e.target.disabled = false; }
   };
   const go = h('button', { className: 'btn go', onclick: save }, fresh ? 'לוקחים!' : 'שמירה');
   const box = h('div', { className: 'bubble', role: 'dialog', tabIndex: -1, 'aria-label': lessonsText(items), style: moved ? 'animation:none' : '' },
     h('b', { className: 'title' }, lessonsText(items)),
-    h('p', { className: 'say' }, items.length === 1 ? `${SLOTS[+items[0].lesson.slice(-1)].join(' עד ')}, ` : '', fresh ? 'כל העגלה' : 'העגלה שמורה לך'),
-    note, error,
+    h('p', { className: 'say' }, items.length === 1 ? `${SLOTS[+items[0].lesson.slice(-1)].join(' עד ')}, ` : '', fresh ? 'לאיזו כיתה?' : 'העגלה שמורה לך'),
+    list, other, error,
     h('div', { className: 'ends' }, go, fresh ? h('button', { className: 'quiet', onclick: () => closeEditor(true) }, 'לא עכשיו') : h('button', { className: 'quiet red', onclick: free }, 'לבטל את ההזמנה')));
-  const me = editor = { items, fresh, box, week: weekStart, answers: () => note.value };
-  $('bubble').replaceChildren(box);
+  const me = editor = { items, fresh, box, week: weekStart, answers: () => room };
+  show(); $('bubble').replaceChildren(box);
   draw();
   if (editor === me) { box.focus({ preventScroll: true }); box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
 }
@@ -410,13 +433,13 @@ function bookingDialog(b) {
   const canCancel = user.admin || (b.mine && b.date >= today());
   const error = h('p', { className: 'problem', role: 'alert' });
   openDialog(h('span', { className: 'hand' }, b.name), `${dayText(b.date)}, שיעור ${b.slot + 1}, ${SLOTS[b.slot].join(' עד ')}`,
-    h('p', { className: 'say' }, whatText(b), b.ids[0] !== CART && `: ${b.ids.join(', ')}`, b.notes && h('br'), b.notes), error,
+    h('p', { className: 'say' }, whatText(b), b.ids[0] !== CART && `: ${b.ids.join(', ')}`, placeOf(b) && h('br'), placeOf(b)), error,
     h('div', { className: 'ends' }, canCancel && h('button', { className: 'btn go', onclick: async e => {
       e.target.disabled = true;
       try {
         await change(b.lesson, b.key); close();
-        const { uid, name, notes, ids } = b;
-        toast('השיעור התפנה', b.mine && 'החזרה', () => change(b.lesson, newKey(), { uid, name, notes, ids }));
+        const { uid, name, room } = b;
+        toast('השיעור התפנה', b.mine && room && 'החזרה', () => change(b.lesson, newKey(), { uid, name, room, ids: [CART] }));
       } catch (err) { error.textContent = explain(err); e.target.disabled = false; }
     } }, b.mine ? 'לא צריך, לפנות' : 'לפנות את השיעור'), h('button', { className: 'quiet', onclick: close }, 'סגירה')));
 }
@@ -442,20 +465,50 @@ async function fillFirstTime() {
   try { await batch.commit(); } catch (err) { toast(explain(err)); }
 }
 let adminOpen = false, tally = null;
+// Everyone who signed in or booked, with how many lessons they took.
+function peoplePart() {
+  const all = {};
+  for (const [uid, t] of Object.entries(tally || {})) all[uid] = { uid, ...t };
+  for (const p of [...Object.entries(blocked).map(([uid, b]) => ({ uid, ...b })), ...people]) all[p.uid] = { n: 0, ...all[p.uid], ...p };
+  const rows = Object.values(all).sort((a, b) => !!blocked[b.uid] - !!blocked[a.uid] || b.n - a.n || a.name.localeCompare(b.name, 'he'));
+  return h('ul', { className: 'people' }, rows.map(p => h('li', { className: blocked[p.uid] ? 'off' : '' },
+    h('span', {}, h('b', {}, p.name), p.email && h('small', { dir: 'ltr' }, p.email)),
+    h('span', { className: 'took' }, blocked[p.uid] ? 'חסום' : !tally ? '' : p.n === 1 ? 'שיעור אחד' : `${p.n} שיעורים`),
+    p.uid === user.uid ? h('span', { className: 'took' }, 'מנהל') : h('button', { className: 'quiet' + (blocked[p.uid] ? '' : ' red'), 'data-focus': 'b' + p.uid, onclick: () => blocked[p.uid] ? unblock(p) : blockDialog(p) }, blocked[p.uid] ? 'ביטול חסימה' : 'חסימה'))));
+}
+async function unblock(p) {
+  try { await fb.deleteDoc(fb.doc(db, 'blocked', p.uid)); toast(`החסימה של ${p.name} בוטלה`); } catch (err) { toast(explain(err)); }
+}
+function blockDialog(p) {
+  const ahead = Object.values(upcoming).flat().filter(b => b.uid === p.uid && !isPast(b.date, b.slot));
+  const error = h('p', { className: 'problem', role: 'alert' });
+  const block = free => async e => {
+    e.target.disabled = true;
+    try {
+      await fb.setDoc(fb.doc(db, 'blocked', p.uid), { name: p.name, email: p.email || '' });
+      if (free) await Promise.all(ahead.map(b => change(b.lesson, b.key)));
+      close(); toast(`${p.name} נחסם`, 'ביטול חסימה', () => fb.deleteDoc(fb.doc(db, 'blocked', p.uid)));
+    } catch (err) { error.textContent = explain(err); e.target.disabled = false; }
+  };
+  const some = ahead.length === 1 ? 'השיעור שהוזמן' : `${ahead.length} השיעורים שהוזמנו`;
+  openDialog(`לחסום את ${p.name}?`, 'החשבון הזה לא יוכל לראות את הלוח או להזמין. אפשר לבטל את החסימה בכל רגע.', error,
+    h('div', { className: 'ends' }, ahead.length > 0 && h('button', { className: 'btn go', onclick: block(true) }, `לחסום ולפנות את ${some}`),
+      h('button', { className: ahead.length ? 'btn' : 'btn go', onclick: block(false) }, ahead.length ? 'רק לחסום' : 'לחסום'), h('button', { className: 'quiet', onclick: close }, 'לא עכשיו')));
+}
 function adminPart() {
-  const name = h('input', { maxLength: 30, placeholder: 'למשל: 31' }), inCart = h('input', { type: 'checkbox', checked: true });
+  const name = h('input', { maxLength: 30, placeholder: 'למשל: 31' }), inCart = h('input', { type: 'checkbox', checked: true }), list = h('textarea', { rows: 3, value: rooms.join(', ') });
   const act = fn => async e => { try { await fn(e); } catch (err) { toast(explain(err)); } };
   return h('details', { className: 'admin', open: adminOpen, ontoggle: act(async e => {
     if (adminOpen === e.target.open) return;
     adminOpen = e.target.open;
     if (!adminOpen) return;
     const n = {};
-    Object.values(lessons(await fb.getDocs(fb.collection(db, 'lessons')))).flat().forEach(b => { n[b.name] = (n[b.name] || 0) + 1; });
-    tally = Object.entries(n).sort((a, b) => b[1] - a[1]); draw();
+    Object.values(lessons(await fb.getDocs(fb.collection(db, 'lessons')))).flat().forEach(b => { (n[b.uid] ||= { name: b.name, n: 0 }).n++; });
+    tally = n; draw();
   }) }, h('summary', {}, 'ניהול'),
   cartPart(),
-  h('h3', {}, 'כמה שיעורים לקח כל אחד'),
-  h('div', { className: 'tally' }, tally?.length ? tally.map(([who, n]) => h('span', { style: `--c:${color(who)}` }, `${who} ${n}`)) : tally ? 'עוד אין הזמנות' : 'סופר…'),
+  h('h3', {}, 'משתמשים'),
+  peoplePart(),
   h('h3', {}, 'מחשב חדש'),
   h('label', { className: 'field', style: 'max-width:260px' }, 'מספר או שם', name), h('label', { style: 'display:block;margin-bottom:12px' }, inCart, ' יושב בעגלה'),
   h('button', { className: 'btn', onclick: act(async () => {
@@ -465,7 +518,15 @@ function adminPart() {
     await fb.addDoc(fb.collection(db, 'computers'), { number, name: /^\d+$/.test(number) ? `מחשב ${number}` : number, location: 'עגלה', status: 'active', inCart: inCart.checked, notes: '' });
     name.blur(); draw();  // the list is not redrawn while someone types in it
     toast(`${number} נוסף`);
-  }) }, 'הוספה'));
+  }) }, 'הוספה'),
+  h('h3', {}, 'כיתות ומקומות'),
+  h('label', { className: 'field' }, 'מפרידים בפסיק. אפשר להוסיף גם ספרייה, מעבדה וכדומה', list),
+  h('button', { className: 'btn', onclick: act(async () => {
+    const next = [...new Set(list.value.split(/[,\n]/).map(r => r.trim()).filter(Boolean))];
+    if (!next.length || next.length > 80 || next.some(r => r.length > 40)) throw new Error('צריך לפחות כיתה אחת, עד 80 כיתות, ועד 40 אותיות בכל שם');
+    await fb.setDoc(fb.doc(db, 'settings', 'rooms'), { rooms: next });
+    list.blur(); draw(); toast('הרשימה נשמרה');
+  }) }, 'שמירת הרשימה'));
 }
 
 /* ---------- page ---------- */
@@ -474,7 +535,7 @@ function draw() {
   // Redrawing keeps the keyboard focus, and anything being typed, where it was.
   mixColors();
   const active = document.activeElement, focus = active?.dataset?.focus;
-  const typing = active?.closest?.('.admin') && active.tagName === 'INPUT';
+  const typing = active?.closest?.('.admin') && /^(INPUT|TEXTAREA)$/.test(active.tagName);
   if (!typing) $('main').replaceChildren(h('div', { className: 'page' },
     h('div', { className: 'wrap' },
       h('header', { className: 'top' }, h('b', { className: 'brand' }, h('span', { className: 'logo', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), 'עגלת המחשבים'), nowPart(), h('span', { className: 'me' }, `${user.name} `, h('button', { className: 'quiet', onclick: () => fb.signOut(auth) }, 'יציאה'))),
@@ -497,7 +558,6 @@ async function login(e) {
   } finally { button.disabled = false; }
 }
 function door() {
-  if ($('dialog').open) close();
   $('main').replaceChildren(h('div', { className: 'door' }, h('div', { className: 'words' },
     h('h1', {}, 'מי לוקח את העגלה?'), h('p', {}, 'כאן רואים אצל מי המחשבים, ולוקחים אותם לשיעור. כל הקודם זוכה.'),
     h('button', { className: 'btn go', onclick: login }, 'כניסה עם Google'), h('p', { id: 'loginError', className: 'problem', role: 'alert', style: 'margin:12px 0 0' })),
@@ -512,15 +572,27 @@ async function start() {
   if (location.hostname.endsWith('.github.io')) return location.replace(settings.address);
   try { await connect(); } catch { return problem('לא הצלחנו לטעון את האתר. כדאי לבדוק את האינטרנט ולרענן'); }
   fb.onAuthStateChanged(auth, async account => {
-    stops.forEach(stop => stop()); stopWeek?.(); stops = []; stopWeek = null;
-    user = null; computers = []; computersReady = false; week = {}; upcoming = {}; tally = null; adminOpen = false; editor = null; picked.clear(); $('bubble').replaceChildren();
+    stopBlock?.(); stopBlock = null; reset();
     if (!account) return door();
     try {
       const admin = await fb.getDoc(fb.doc(db, 'admin', 'check')).then(() => true, err => { if (err.code === 'permission-denied') return false; throw err; });
-      user = { uid: account.uid, name: account.displayName || account.email, admin };
-      listen();
+      const me = { uid: account.uid, name: account.displayName || account.email, admin };
+      // So the admin can see who uses the site. Nobody else can read this.
+      fb.setDoc(fb.doc(db, 'people', me.uid), { name: me.name, email: account.email }).catch(() => {});
+      const enter = () => { reset(); user = me; listen(); };
+      if (admin) return enter();
+      // Watched live, so blocking and unblocking work at once on an open page.
+      stopBlock = fb.onSnapshot(fb.doc(db, 'blocked', me.uid), s => { if (s.exists()) { reset(); shut(); } else if (!user) enter(); }, err => problem(explain(err)));
     } catch (err) { problem(explain(err)); }
   });
 }
+let stopBlock = null;
+function reset() {
+  stops.forEach(stop => stop()); stopWeek?.(); stops = []; stopWeek = null;
+  user = null; computers = []; computersReady = false; week = {}; upcoming = {}; rooms = ROOMS; people = []; blocked = {}; tally = null; adminOpen = false; editor = null;
+  picked.clear(); $('bubble').replaceChildren(); if ($('dialog').open) close();
+}
+const shut = () => $('main').replaceChildren(h('div', { className: 'wait' }, h('h2', {}, 'החשבון הזה חסום'), h('p', { style: 'margin:8px 0 20px' }, 'אי אפשר להזמין ממנו את העגלה. לבירור פונים למנהל האתר.'),
+  h('button', { className: 'btn', onclick: () => fb.signOut(auth) }, 'יציאה')));
 setInterval(() => { if (user && !$('dialog').open && document.activeElement?.tagName !== 'INPUT') draw(); }, 60000);  // keeps "now" true
 start();

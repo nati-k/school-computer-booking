@@ -3,16 +3,38 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
     // Anyone with a Google account may see the calendar and book. First come, first served.
-    function signedIn() {
+    function google() {
       return request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.firebase.sign_in_provider == 'google.com';
     }
-    function isAdmin() { return signedIn() && request.auth.token.email.lower() in [__ADMINS__]; }
+    // The admin can block an account, and then it can neither see nor book.
+    function signedIn() { return google() && !exists(/databases/$(db)/documents/blocked/$(request.auth.uid)); }
+    function isAdmin() { return google() && request.auth.token.email.lower() in [__ADMINS__]; }
     function text(value, max) { return value is string && value.size() <= max; }
 
     // Holds nothing: being allowed to read it is how the page knows you are the admin.
     match /admin/check { allow get: if isAdmin(); }
+
+    match /blocked/{uid} {
+      allow get: if google() && (request.auth.uid == uid || isAdmin());
+      allow list, delete: if isAdmin();
+      allow create, update: if isAdmin() && uid != request.auth.uid && request.resource.data.keys().hasOnly(['name', 'email'])
+        && text(request.resource.data.name, 200) && text(request.resource.data.email, 320);
+    }
+    // Who signed in, for the admin's list. Everyone writes only their own true details.
+    match /people/{uid} {
+      allow read: if isAdmin();
+      allow create, update: if google() && request.auth.uid == uid && request.resource.data.keys().hasOnly(['name', 'email'])
+        && request.resource.data.name == request.auth.token.name && request.resource.data.email == request.auth.token.email;
+    }
+
+    // The classes a teacher can choose from.
+    match /settings/rooms {
+      allow read: if signedIn();
+      allow write: if isAdmin() && request.resource.data.keys().hasOnly(['rooms'])
+        && request.resource.data.rooms is list && request.resource.data.rooms.size() > 0 && request.resource.data.rooms.size() <= 80;
+    }
 
     match /computers/{id} {
       function valid() {
@@ -27,7 +49,7 @@ service cloud.firestore {
     }
 
     // One document per lesson, so two people can never take the cart at once.
-    //   bookings: { bookingId: { uid, name, notes, ids } }, with ids always ['cart']
+    //   bookings: { bookingId: { uid, name, room, ids } }, with ids always ['cart']
     //   taken:    every id that is booked in this lesson
     //   change:   the one bookingId being added, changed or removed
     match /lessons/{id} {
@@ -50,8 +72,8 @@ service cloud.firestore {
       function free(ids, others) { return ids == ['cart'] && others.size() == 0; }
       function validBooking(b, others) {
         return bookable()
-          && b.keys().hasOnly(['uid', 'name', 'notes', 'ids'])
-          && b.uid == request.auth.uid && b.name == request.auth.token.name && text(b.notes, 200)
+          && b.keys().hasOnly(['uid', 'name', 'room', 'ids'])
+          && b.uid == request.auth.uid && b.name == request.auth.token.name && text(b.room, 40) && b.room.trim().size() > 0
           && free(b.ids, others)
           && request.resource.data.taken.toSet() == others.union(b.ids.toSet());
       }
@@ -60,7 +82,7 @@ service cloud.firestore {
         return diff.affectedKeys().hasOnly([key]) && diff.addedKeys().hasAll([key])
           && validBooking(request.resource.data.bookings[key], old().taken.toSet());
       }
-      // Only the teacher who took the lesson may change its note.
+      // Only the teacher who took the lesson may change its class.
       function validEdit(key) {
         let diff = request.resource.data.bookings.diff(old().bookings);
         let was = old().bookings[key];
