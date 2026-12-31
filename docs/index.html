@@ -363,6 +363,8 @@ async function render() {
 const problem = text => $('main').replaceChildren(h('div', { className: 'panel narrow' }, h('p', { style: 'margin:0' }, text)));
 async function start() {
   if (!settings) return problem('האתר בהקמה. הכניסה תיפתח בקרוב.');
+  // Google sign-in is allowed on the project's own address, so GitHub Pages visitors go there.
+  if (location.hostname.endsWith('.github.io')) return location.replace(`https://${settings.projectId}.web.app/`);
   weekStart = sunday(today());
   if (toDate(today()).getUTCDay() === 6) weekStart = addDays(today(), 1);  // Saturday: show the coming week
   try { await connect(); } catch { return problem('לא ניתן לטעון את המערכת. בדקו את החיבור לאינטרנט ורעננו את הדף.'); }

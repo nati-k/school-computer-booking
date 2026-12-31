@@ -42,6 +42,7 @@ fi
 sed "s/__ADMINS__/'$(printf %s "$ACCOUNT" | tr 'A-Z' 'a-z')'/" firestore.rules.template > firestore.rules
 cat > firebase.json <<JSON
 {
+  "hosting": { "public": "docs", "headers": [{ "source": "**", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }] },
   "firestore": { "rules": "firestore.rules", "location": "me-west1" },
   "auth": { "providers": { "googleSignIn": {
     "oAuthBrandDisplayName": "School computer booking",
@@ -65,8 +66,6 @@ git add docs/config.js
 git diff --cached --quiet -- docs/config.js || git commit -qm "Connect the site to Firebase" -- docs/config.js
 git push -q origin main
 
-LINK="https://console.firebase.google.com/project/$PROJECT/authentication/settings"
+fb --project "$PROJECT" deploy --only hosting
 echo
-echo "Almost done. In the page that opens now: Authorized domains > Add domain > nati-k.github.io"
-echo "$LINK"
-open "$LINK" 2>/dev/null || true
+echo "Done: https://$PROJECT.web.app"
