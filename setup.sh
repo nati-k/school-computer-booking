@@ -70,7 +70,7 @@ fb --project "$PROJECT" deploy --only firestore
 
 cat > docs/config.js <<JS
 // Written by setup.sh. Everything else about the project comes from Firebase Hosting.
-export default { projectId: '$PROJECT' };
+export default { projectId: '$PROJECT', address: 'https://${SITE:-$PROJECT}.web.app/' };
 JS
 git add docs/config.js
 git diff --cached --quiet -- docs/config.js || git commit -qm "Connect the site to Firebase" -- docs/config.js

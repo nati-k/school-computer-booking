@@ -484,8 +484,8 @@ const problem = text => $('main').replaceChildren(h('p', { className: 'wait' }, 
 
 async function start() {
   if (!settings) return problem('האתר עוד בהקמה');
-  // Google sign-in is allowed on the project's own address, so GitHub Pages visitors go there.
-  if (location.hostname.endsWith('.github.io')) return location.replace(`https://${settings.projectId}.web.app/`);
+  // Google sign-in is allowed on the site's own address, so GitHub Pages visitors go there.
+  if (location.hostname.endsWith('.github.io')) return location.replace(settings.address);
   try { await connect(); } catch { return problem('לא הצלחנו לטעון את האתר. כדאי לבדוק את האינטרנט ולרענן'); }
   fb.onAuthStateChanged(auth, async account => {
     stops.forEach(stop => stop()); stopWeek?.(); stops = []; stopWeek = null;
