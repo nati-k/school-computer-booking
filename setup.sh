@@ -39,10 +39,24 @@ if ! fb projects:list --json | grep -qF "\"$PROJECT\""; then
   }
 fi
 
+# A short address next to the project's own one: the first of these names that is ours or free.
+SITES="$(fb --project "$PROJECT" hosting:sites:list --json)"
+APP="$(curl -fsS "https://$PROJECT.web.app/__/firebase/init.json" 2>/dev/null | sed -n 's/.*"appId": *"\([^"]*\)".*/\1/p' || true)"
+SITE=""
+NAMES="agalat-mahshevim mahshevim school-laptops agalat-hamahshevim mahshevim-school"
+for NAME in $NAMES; do grep -qF "/sites/$NAME\"" <<< "$SITES" && { SITE="$NAME"; break; }; done
+[ -n "$SITE" ] || for NAME in $NAMES; do
+  # Linking the web app lets the new address hand out the project's settings too.
+  fb --project "$PROJECT" hosting:sites:create "$NAME" ${APP:+--app "$APP"} && { SITE="$NAME"; break; }
+done
+HEADERS='"headers": [{ "source": "**", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }]'
+HOSTING="{ \"site\": \"$PROJECT\", \"public\": \"docs\", $HEADERS }"
+[ -z "$SITE" ] || HOSTING="$HOSTING, { \"site\": \"$SITE\", \"public\": \"docs\", $HEADERS }"
+
 sed "s/__ADMINS__/'$(printf %s "$ACCOUNT" | tr 'A-Z' 'a-z')'/" firestore.rules.template > firestore.rules
 cat > firebase.json <<JSON
 {
-  "hosting": { "public": "docs", "headers": [{ "source": "**", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }] },
+  "hosting": [$HOSTING],
   "firestore": { "rules": "firestore.rules", "location": "me-west1" },
   "auth": { "providers": { "googleSignIn": {
     "oAuthBrandDisplayName": "School computer booking",
@@ -65,3 +79,8 @@ git push -q origin main
 fb --project "$PROJECT" deploy --only hosting
 echo
 echo "Done: https://$PROJECT.web.app"
+[ -z "$SITE" ] || {
+  echo "Short address: https://$SITE.web.app"
+  echo "Google sign-in there needs $SITE.web.app under Authorized domains:"
+  echo "  https://console.firebase.google.com/project/$PROJECT/authentication/settings"
+}
