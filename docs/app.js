@@ -169,7 +169,7 @@ function nowState() {
 }
 function nowPart() {
   const now = nowState(), who = now?.holder;
-  return now && h('span', { className: 'now' },
+  return now && h('span', { className: 'now' + (who ? '' : ' open') },
     who ? ['העגלה עכשיו אצל ', h('b', { className: 'hand', style: `--c:${color(who.name)}` }, who.name), ` עד ${now.until}`]
       : 'העגלה פנויה עכשיו');
 }
@@ -204,9 +204,9 @@ function weekPart() {
 
   const cell = (date, slot) => {
     const id = idOf(date, slot), list = week[id] || [], past = isPast(date, slot);
-    return h('div', { className: 'cell' + cls(date) + (past ? ' past' : '') + (AFTER_BREAK.includes(slot) ? ' break' : ''), 'data-day': date, 'data-cell': id },
+    return h('div', { className: 'cell' + cls(date) + (past ? ' past' : '') + (date === day ? ' now-day' : '') + (AFTER_BREAK.includes(slot) ? ' break' : ''), 'data-day': date, 'data-cell': id },
       list.map(b => h('button', { className: 'card hand' + joins(date, slot, b) + (b.mine ? ' mine' : '') + (!first && !seen.has(b.key) ? ' new' : ''), style: `--c:${color(b.name)}`,
-        'data-focus': b.key, onclick: () => b.mine && !past ? openEditor([b]) : bookingDialog(b) }, h('span', { className: 'who' }, b.name), b.ids[0] !== CART && h('small', {}, count(b.ids.length)), b.notes && h('small', {}, b.notes))),
+        'data-focus': b.key, onclick: () => b.mine && !past ? openEditor([b]) : bookingDialog(b) }, h('span', { className: 'who' }, b.name), b.mine && h('span', { className: 'yours' }, 'שלך'), b.ids[0] !== CART && h('small', {}, count(b.ids.length)), b.notes && h('small', {}, b.notes))),
       !past && !list.length && h('button', { className: 'free', style: `--c:${color(user.name)}`, 'data-focus': id,
         'aria-label': `יום ${DAYS[weekday(date)]} ${short(date)}, שיעור ${slot + 1}, פנוי`,
         'data-pick': id, 'aria-pressed': String(picked.has(id)), onclick: e => { if (!e.detail || !dragged) { pick(id); ask(); } } }, picked.has(id) ? h('span', { className: 'hand' }, user.name) : h('span', { className: 'plus', 'data-name': user.name }, '+')));
@@ -219,10 +219,10 @@ function weekPart() {
       + (!AFTER_BREAK.includes(slot + 1) && same(b, near(slot + 1)) && !near(slot + 1).notes ? ' more' : '');
   };
   const full = d => SLOTS.filter((_, i) => (week[idOf(d, i)] || []).length).length / 6 * 100;
-  const sheet = h('div', { className: 'sheet ' + slide }, h('div', { className: 'corner' }),
+  const sheet = h('div', { className: 'sheet ' + slide + (weekReady ? '' : ' loading') }, h('div', { className: 'corner' }),
     days.map(d => h('div', { className: 'day' + (d === day ? ' today' : '') }, DAYS[weekday(d)], h('small', {}, short(d)))),
     SLOTS.map(([a, b], i) => [h('div', { className: 'hour' + (days.includes(day) && t >= minutes(a) && t < minutes(b) ? ' on' : '') + (AFTER_BREAK.includes(i) ? ' break' : '') },
-      String(i + 1), h('small', {}, `${a}-${b}`)), days.map(d => cell(d, i))]));
+      `שיעור ${i + 1}`, h('small', {}, `${a}-${b}`)), days.map(d => cell(d, i))]));
   slide = ''; if (weekReady) seen = fresh;
 
   let x = null;  // on a phone, a sideways swipe moves between days
@@ -309,7 +309,7 @@ function openEditor(items, fresh, text = items[0].notes || '') {
   const go = h('button', { className: 'btn go', onclick: save }, fresh ? 'לוקחים!' : 'שמירה');
   const box = h('div', { className: 'bubble', role: 'dialog', tabIndex: -1, 'aria-label': lessonsText(items), style: moved ? 'animation:none' : '' },
     h('b', { className: 'title' }, lessonsText(items)),
-    h('p', { className: 'say' }, fresh ? 'כל עגלת המחשבים תהיה אצלך.' : 'העגלה שמורה לך.'),
+    h('p', { className: 'say' }, items.length === 1 ? `${SLOTS[+items[0].lesson.slice(-1)].join(' עד ')}, ` : '', fresh ? 'כל העגלה' : 'העגלה שמורה לך'),
     note, error,
     h('div', { className: 'ends' }, go, fresh ? h('button', { className: 'quiet', onclick: () => closeEditor(true) }, 'לא עכשיו') : h('button', { className: 'quiet red', onclick: free }, 'לבטל את ההזמנה')));
   const me = editor = { items, fresh, box, week: weekStart, answers: () => note.value };
@@ -477,7 +477,7 @@ function draw() {
   const typing = active?.closest?.('.admin') && active.tagName === 'INPUT';
   if (!typing) $('main').replaceChildren(h('div', { className: 'page' },
     h('div', { className: 'wrap' },
-      h('header', { className: 'top' }, h('b', { className: 'brand' }, 'עגלת המחשבים'), nowPart(), h('span', { className: 'me' }, `${user.name} `, h('button', { className: 'quiet', onclick: () => fb.signOut(auth) }, 'יציאה'))),
+      h('header', { className: 'top' }, h('b', { className: 'brand' }, h('span', { className: 'logo', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), 'עגלת המחשבים'), nowPart(), h('span', { className: 'me' }, `${user.name} `, h('button', { className: 'quiet', onclick: () => fb.signOut(auth) }, 'יציאה'))),
       weekPart(), mineLine(), user.admin && adminPart())));
   placeEditor();
   if (focus && document.activeElement !== active) {
